@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { sendTransactionalEmail } from "@/lib/email";
 import { buildInvoiceEmail } from "@/lib/email-templates";
 import { issueOrderPaymentToken, orderPaymentUrl } from "@/lib/commerce/payment-link";
+import { forwardPaidOrderToWellnessTech } from "@/lib/commerce/forward-distribution-order";
 
 export async function createPatientInvoice(input: {
   fullName: string;
@@ -16,6 +17,21 @@ export async function createPatientInvoice(input: {
   createIntake?: boolean;
   items: Array<{ productId: string; quantity: number; unitPrice?: number }>;
   send?: boolean;
+  /**
+   * Staff desk: mark paid and forward to Wellness Tech / Eventide / PrescribeUSA
+   * without waiting for patient checkout or a full clinical intake.
+   */
+  fulfillNow?: boolean;
+  shippingAddress?: {
+    line1?: string | null;
+    line2?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postal?: string | null;
+  } | null;
+  shippingTotal?: number;
+  /** Staff must choose Eventide or PrescribeUSA; all lines must match. */
+  preferredVendor?: "EVENTIDE" | "PRESCRIBEUSA";
 }) {
   if (!input.items.length) throw new Error("Add at least one product.");
 
@@ -27,11 +43,47 @@ export async function createPatientInvoice(input: {
   }
   const byId = new Map(products.map((product) => [product.id, product]));
 
+  function vendorOf(product: { source: string | null; category: string | null; sku: string | null }) {
+    if (
+      String(product.source || "").toUpperCase() === "PRESCRIBEUSA" ||
+      /^PrescribeUSA/i.test(String(product.category || "")) ||
+      /^PUSA-/i.test(String(product.sku || ""))
+    ) {
+      return "PRESCRIBEUSA" as const;
+    }
+    return "EVENTIDE" as const;
+  }
+
+  if (input.preferredVendor) {
+    const mismatched = products.filter((product) => vendorOf(product) !== input.preferredVendor);
+    if (mismatched.length) {
+      throw new Error(
+        `All products must be from ${input.preferredVendor === "PRESCRIBEUSA" ? "PrescribeUSA" : "Eventide"}. Remove: ${mismatched
+          .map((p) => p.title)
+          .slice(0, 3)
+          .join(", ")}`,
+      );
+    }
+  } else if (input.fulfillNow) {
+    const vendors = new Set(products.map((product) => vendorOf(product)));
+    if (vendors.size > 1) {
+      throw new Error("Choose Eventide or PrescribeUSA — do not mix vendors on one pharmacy order.");
+    }
+  }
+
   const lineItems = input.items.map((item) => {
     const product = byId.get(item.productId)!;
-    const unit = item.unitPrice != null && item.unitPrice > 0 ? item.unitPrice : Number(product.price);
+    const wholesale = product.wholesalePrice != null ? Number(product.wholesalePrice) : 0;
+    const unit =
+      item.unitPrice != null && item.unitPrice >= 0
+        ? item.unitPrice
+        : Number(product.price) > 0
+          ? Number(product.price)
+          : wholesale > 0
+            ? wholesale
+            : 0;
     const qty = Math.max(1, item.quantity);
-    if (unit <= 0) {
+    if (!input.fulfillNow && unit <= 0) {
       throw new Error(`Set a patient price for ${product.title} before invoicing.`);
     }
     return {
@@ -44,6 +96,22 @@ export async function createPatientInvoice(input: {
     };
   });
   const subtotal = lineItems.reduce((sum, item) => sum + item.lineTotal, 0);
+  const shippingTotal = Math.max(0, Number(input.shippingTotal) || 0);
+  const total = subtotal + shippingTotal;
+  const fulfillNow = Boolean(input.fulfillNow);
+  const ship = input.shippingAddress
+    ? {
+        name: input.fullName.trim(),
+        line1: input.shippingAddress.line1?.trim() || undefined,
+        line2: input.shippingAddress.line2?.trim() || undefined,
+        city: input.shippingAddress.city?.trim() || undefined,
+        state: input.shippingAddress.state?.trim() || undefined,
+        postal: input.shippingAddress.postal?.trim() || undefined,
+      }
+    : undefined;
+  if (fulfillNow && (!ship?.line1 || !ship.city || !ship.state || !ship.postal)) {
+    throw new Error("Ship-to address (street, city, state, ZIP) is required to send to pharmacy.");
+  }
 
   const email = input.email.trim().toLowerCase();
   const fullName = input.fullName.trim();
@@ -90,10 +158,21 @@ export async function createPatientInvoice(input: {
         dateOfBirth: "",
         programs: [],
         status: "APPROVED",
-        statusNote: "Created from admin invoice desk",
+        statusNote: fulfillNow ? "Created from staff direct pharmacy order" : "Created from admin invoice desk",
         payload: {
-          source: "admin_invoice",
+          source: fulfillNow ? "staff_direct_order" : "admin_invoice",
           createdAt: new Date().toISOString(),
+          ...(ship
+            ? {
+                shippingAddress: {
+                  line1: ship.line1,
+                  line2: ship.line2,
+                  city: ship.city,
+                  state: ship.state,
+                  postal: ship.postal,
+                },
+              }
+            : {}),
         },
       },
       select: { id: true, email: true, phone: true, userId: true, fullName: true },
@@ -108,17 +187,24 @@ export async function createPatientInvoice(input: {
 
   const order = await prisma.order.create({
     data: {
-      orderNumber: `KP-INV-${Date.now()}`,
+      orderNumber: fulfillNow ? `KP-RX-${Date.now()}` : `KP-INV-${Date.now()}`,
       userId: user?.id ?? intake?.userId ?? undefined,
       intakeSubmissionId: intake?.id ?? undefined,
       email,
       phone: phone || intake?.phone || undefined,
-      status: "PENDING",
-      paymentStatus: "UNPAID",
-      fulfillmentStatus: "UNFULFILLED",
+      status: fulfillNow ? "PROCESSING" : "PENDING",
+      paymentStatus: fulfillNow ? "PAID" : "UNPAID",
+      fulfillmentStatus: fulfillNow ? "PROCESSING" : "UNFULFILLED",
       subtotal,
-      total: subtotal,
-      notes: input.notes?.trim() || `Invoice for ${fullName}`,
+      shippingTotal,
+      total,
+      shippingAddress: ship || undefined,
+      notes: [
+        input.notes?.trim() || (fulfillNow ? `Staff pharmacy order for ${fullName}` : `Invoice for ${fullName}`),
+        input.preferredVendor ? `Preferred vendor: ${input.preferredVendor}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
       items: {
         create: lineItems.map((item) => ({
           ...item,
@@ -130,13 +216,23 @@ export async function createPatientInvoice(input: {
     include: { items: true },
   });
 
+  if (fulfillNow) {
+    const distribution = await forwardPaidOrderToWellnessTech(order.id, { force: true });
+    return {
+      ...order,
+      paymentUrl: null as string | null,
+      paymentTokenExpiresAt: null as Date | null,
+      distribution,
+    };
+  }
+
   const issued = await issueOrderPaymentToken(order.id);
   if (input.send !== false) {
     await sendInvoiceEmail({
       to: email,
       fullName,
       orderNumber: order.orderNumber,
-      total: subtotal,
+      total,
       paymentUrl: issued.paymentUrl,
       notes: input.notes,
     });
