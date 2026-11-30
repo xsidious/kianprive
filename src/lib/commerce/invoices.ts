@@ -15,7 +15,7 @@ export async function createPatientInvoice(input: {
   createUser?: boolean;
   /** Create a lightweight intake chart when none exists. */
   createIntake?: boolean;
-  items: Array<{ productId: string; quantity: number; unitPrice?: number }>;
+  items: Array<{ productId?: string; sku?: string; quantity: number; unitPrice?: number }>;
   send?: boolean;
   /**
    * Staff desk: mark paid and forward to Wellness Tech / Eventide / PrescribeUSA
@@ -32,16 +32,51 @@ export async function createPatientInvoice(input: {
   shippingTotal?: number;
   /** Staff must choose Eventide or PrescribeUSA; all lines must match. */
   preferredVendor?: "EVENTIDE" | "PRESCRIBEUSA";
+  /** Partner clinic attribution for WT org + webhooks after payment. */
+  partnerSite?: string | null;
+  externalRef?: string | null;
+  referralCode?: string | null;
 }) {
   if (!input.items.length) throw new Error("Add at least one product.");
 
+  const productIds = [
+    ...new Set(input.items.map((item) => item.productId?.trim()).filter(Boolean) as string[]),
+  ];
+  const skus = [...new Set(input.items.map((item) => item.sku?.trim()).filter(Boolean) as string[])];
+
+  const skuLookup = [...new Set(skus.flatMap((sku) => [sku, sku.toUpperCase(), sku.toLowerCase()]))];
   const products = await prisma.product.findMany({
-    where: { id: { in: input.items.map((item) => item.productId) }, status: "ACTIVE" },
+    where: {
+      status: "ACTIVE",
+      OR: [
+        ...(productIds.length ? [{ id: { in: productIds } }] : []),
+        ...(skuLookup.length ? [{ sku: { in: skuLookup } }] : []),
+      ],
+    },
   });
-  if (products.length !== input.items.length) {
+  const byId = new Map(products.map((product) => [product.id, product]));
+  const bySku = new Map(
+    products
+      .filter((product) => product.sku)
+      .map((product) => [String(product.sku).trim().toUpperCase(), product]),
+  );
+
+  const resolvedItems = input.items.map((item) => {
+    const byProductId = item.productId?.trim() ? byId.get(item.productId.trim()) : undefined;
+    const bySkuMatch = item.sku?.trim() ? bySku.get(item.sku.trim().toUpperCase()) : undefined;
+    const product = byProductId || bySkuMatch;
+    if (!product) {
+      throw new Error(`Unknown product: ${item.sku || item.productId || "missing"}`);
+    }
+    return {
+      productId: product.id,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+    };
+  });
+  if (resolvedItems.length !== input.items.length) {
     throw new Error("One or more selected products are invalid.");
   }
-  const byId = new Map(products.map((product) => [product.id, product]));
 
   function vendorOf(product: { source: string | null; category: string | null; sku: string | null }) {
     if (
@@ -71,7 +106,7 @@ export async function createPatientInvoice(input: {
     }
   }
 
-  const lineItems = input.items.map((item) => {
+  const lineItems = resolvedItems.map((item) => {
     const product = byId.get(item.productId)!;
     const wholesale = product.wholesalePrice != null ? Number(product.wholesalePrice) : 0;
     const unit =
@@ -99,6 +134,8 @@ export async function createPatientInvoice(input: {
   const shippingTotal = Math.max(0, Number(input.shippingTotal) || 0);
   const total = subtotal + shippingTotal;
   const fulfillNow = Boolean(input.fulfillNow);
+  const partnerSite = input.partnerSite?.trim() || null;
+  const externalRef = input.externalRef?.trim() || null;
   const ship = input.shippingAddress
     ? {
         name: input.fullName.trim(),
@@ -109,7 +146,7 @@ export async function createPatientInvoice(input: {
         postal: input.shippingAddress.postal?.trim() || undefined,
       }
     : undefined;
-  if (fulfillNow && (!ship?.line1 || !ship.city || !ship.state || !ship.postal)) {
+  if ((fulfillNow || partnerSite) && (!ship?.line1 || !ship.city || !ship.state || !ship.postal)) {
     throw new Error("Ship-to address (street, city, state, ZIP) is required to send to pharmacy.");
   }
 
@@ -158,9 +195,17 @@ export async function createPatientInvoice(input: {
         dateOfBirth: "",
         programs: [],
         status: "APPROVED",
-        statusNote: fulfillNow ? "Created from staff direct pharmacy order" : "Created from admin invoice desk",
+        statusNote: partnerSite
+          ? `Created from partner pharmacy order (${partnerSite})`
+          : fulfillNow
+            ? "Created from staff direct pharmacy order"
+            : "Created from admin invoice desk",
         payload: {
-          source: fulfillNow ? "staff_direct_order" : "admin_invoice",
+          source: partnerSite || (fulfillNow ? "staff_direct_order" : "admin_invoice"),
+          site: partnerSite || undefined,
+          partnerSite: partnerSite || undefined,
+          externalRef: externalRef || undefined,
+          referralCode: input.referralCode || undefined,
           createdAt: new Date().toISOString(),
           ...(ship
             ? {
@@ -177,10 +222,39 @@ export async function createPatientInvoice(input: {
       },
       select: { id: true, email: true, phone: true, userId: true, fullName: true },
     });
-  } else if (intake && user && !intake.userId) {
+  } else if (intake) {
+    const existingPayload =
+      intake &&
+      (await prisma.therapeuticsIntakeSubmission.findUnique({
+        where: { id: intake.id },
+        select: { payload: true },
+      }));
+    const prev =
+      existingPayload?.payload && typeof existingPayload.payload === "object"
+        ? (existingPayload.payload as Record<string, unknown>)
+        : {};
     intake = await prisma.therapeuticsIntakeSubmission.update({
       where: { id: intake.id },
-      data: { userId: user.id },
+      data: {
+        userId: user?.id || intake.userId || undefined,
+        payload: {
+          ...prev,
+          ...(partnerSite ? { site: partnerSite, partnerSite, source: partnerSite } : {}),
+          ...(externalRef ? { externalRef } : {}),
+          ...(input.referralCode ? { referralCode: input.referralCode } : {}),
+          ...(ship
+            ? {
+                shippingAddress: {
+                  line1: ship.line1,
+                  line2: ship.line2,
+                  city: ship.city,
+                  state: ship.state,
+                  postal: ship.postal,
+                },
+              }
+            : {}),
+        },
+      },
       select: { id: true, email: true, phone: true, userId: true, fullName: true },
     });
   }
@@ -200,8 +274,14 @@ export async function createPatientInvoice(input: {
       total,
       shippingAddress: ship || undefined,
       notes: [
-        input.notes?.trim() || (fulfillNow ? `Staff pharmacy order for ${fullName}` : `Invoice for ${fullName}`),
+        input.notes?.trim() ||
+          (partnerSite
+            ? `Partner pharmacy invoice (${partnerSite}) for ${fullName}`
+            : fulfillNow
+              ? `Staff pharmacy order for ${fullName}`
+              : `Invoice for ${fullName}`),
         input.preferredVendor ? `Preferred vendor: ${input.preferredVendor}` : "",
+        externalRef ? `Partner ref: ${externalRef}` : "",
       ]
         .filter(Boolean)
         .join("\n"),

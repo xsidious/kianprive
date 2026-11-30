@@ -193,7 +193,8 @@ export async function processOrderCardPayment(input: {
   const settlement = await settleVendorCostsAfterPayment(order.id);
   await forwardPaidOrderToWellnessTech(order.id);
 
-  if (order.intakeSubmissionId && order.therapyProposal) {
+  // Partner clinic invoices (and therapy) both stamp intake.payload.site — notify after any paid partner order.
+  if (order.intakeSubmissionId) {
     await notifyPartnerTherapyPaid({
       intakeSubmissionId: order.intakeSubmissionId,
       orderNumber: order.orderNumber,
