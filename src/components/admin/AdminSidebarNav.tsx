@@ -28,7 +28,7 @@ const adminGroups = [
     links: [
       { href: "/admin/products", label: "Products" },
       { href: "/admin/shipping", label: "Shipping" },
-      { href: "/admin/invoices", label: "Create / pharmacy order" },
+      { href: "/admin/invoices", label: "Invoices / pharmacy" },
       { href: "/admin/subscriptions", label: "Therapy billing" },
       { href: "/admin/vendors", label: "Vendors" },
       { href: "/admin/commerce", label: "Commerce Hub" },

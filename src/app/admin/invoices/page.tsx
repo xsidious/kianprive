@@ -67,6 +67,10 @@ type Invoice = {
   createdAt: string;
   paymentUrl: string | null;
   patientName: string | null;
+  distributionOrderId?: string | null;
+  distributionStatus?: string | null;
+  eventideOrderId?: string | null;
+  distributionSyncError?: string | null;
   items: Array<{ id: string; title: string; quantity: number; unitPrice: number }>;
   vendorPayables: Array<{ id: string; status: string; amount: number; reference: string; vendor: { name: string } }>;
 };
@@ -587,6 +591,13 @@ export default function AdminInvoicesPage() {
                 <li key={item.id}>{item.title} × {item.quantity} · {money(item.unitPrice)}</li>
               ))}
             </ul>
+            {invoice.eventideOrderId || invoice.distributionOrderId || invoice.distributionSyncError ? (
+              <p className="mt-2 text-xs text-[#6f6251]">
+                Pharmacy: {invoice.eventideOrderId || "pending"}
+                {invoice.distributionStatus ? ` · ${invoice.distributionStatus}` : ""}
+                {invoice.distributionSyncError ? ` · ${invoice.distributionSyncError}` : ""}
+              </p>
+            ) : null}
             <div className="mt-4 flex flex-wrap gap-2">
               {invoice.paymentUrl && invoice.paymentStatus !== "PAID" ? (
                 <a href={invoice.paymentUrl} className={adminBtnGhost} target="_blank" rel="noreferrer">Open pay link</a>
@@ -594,6 +605,9 @@ export default function AdminInvoicesPage() {
               {invoice.paymentStatus !== "PAID" ? (
                 <button type="button" className={adminBtnGhost} onClick={() => void resend(invoice.id)}>Resend email</button>
               ) : null}
+              <Link href="/admin/orders" className={adminBtnGhost}>
+                Open in Orders
+              </Link>
             </div>
           </article>
         ))}
