@@ -30,12 +30,24 @@ type Product = {
   form: string | null;
   strength: string | null;
   sku: string | null;
+  source?: string | null;
   isPrescription: boolean;
   vendorOffers?: VendorOffer[];
   bestVendor?: VendorOffer | null;
   suggestedPrice?: number | null;
   landedCost?: number | null;
 };
+
+function productVendor(product: Product): "EVENTIDE" | "PRESCRIBEUSA" {
+  if (
+    String(product.source || "").toUpperCase() === "PRESCRIBEUSA" ||
+    /^PrescribeUSA/i.test(String(product.category || "")) ||
+    /^PUSA-/i.test(String(product.sku || ""))
+  ) {
+    return "PRESCRIBEUSA";
+  }
+  return "EVENTIDE";
+}
 
 type Patient = {
   id: string;
@@ -89,9 +101,16 @@ export default function AdminInvoicesPage() {
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<(typeof catalogKinds)[number]["id"]>("ALL");
   const [category, setCategory] = useState("All");
+  const [pharmacyVendor, setPharmacyVendor] = useState<"EVENTIDE" | "PRESCRIBEUSA">("EVENTIDE");
   const [lines, setLines] = useState<Line[]>([]);
   const [calcProductId, setCalcProductId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [shipLine1, setShipLine1] = useState("");
+  const [shipLine2, setShipLine2] = useState("");
+  const [shipCity, setShipCity] = useState("");
+  const [shipState, setShipState] = useState("");
+  const [shipPostal, setShipPostal] = useState("");
+  const [shippingTotal, setShippingTotal] = useState("35");
 
   async function load() {
     const res = await fetch("/api/admin/invoices");
@@ -152,12 +171,13 @@ export default function AdminInvoicesPage() {
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((product) => {
+      if (productVendor(product) !== pharmacyVendor) return false;
       if (kind !== "ALL" && product.catalogKind !== kind) return false;
       if (category !== "All" && product.category !== category) return false;
       if (!q) return true;
       return `${product.title} ${product.category ?? ""} ${product.form ?? ""} ${product.sku ?? ""}`.toLowerCase().includes(q);
     });
-  }, [products, search, kind, category]);
+  }, [products, search, kind, category, pharmacyVendor]);
 
   const selectedIds = useMemo(() => new Set(lines.map((line) => line.productId)), [lines]);
 
@@ -210,9 +230,10 @@ export default function AdminInvoicesPage() {
     setStatus(`Loaded ${data.proposal.items.length} items from therapy plan.`);
   }
 
-  async function createInvoice() {
+  async function createInvoice(mode: "pay_link" | "fulfill_now" = "pay_link") {
     setSaving(true);
     setStatus("");
+    const fulfillNow = mode === "fulfill_now";
     const res = await fetch("/api/admin/invoices", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -224,19 +245,46 @@ export default function AdminInvoicesPage() {
         intakeSubmissionId: intakeId || null,
         createUser: true,
         createIntake: true,
-        send: true,
+        send: !fulfillNow,
+        fulfillNow,
+        preferredVendor: pharmacyVendor,
+        shippingTotal: Number(shippingTotal) || 0,
+        shippingAddress: fulfillNow
+          ? {
+              line1: shipLine1,
+              line2: shipLine2 || null,
+              city: shipCity,
+              state: shipState,
+              postal: shipPostal,
+            }
+          : null,
         items: lines,
       }),
     });
-    const data = (await res.json()) as { error?: string; paymentUrl?: string };
+    const data = (await res.json()) as {
+      error?: string;
+      paymentUrl?: string;
+      distribution?: { ok?: boolean; error?: string; orderId?: string; eventideOrderId?: string };
+    };
     setSaving(false);
-    setStatus(res.ok ? `Invoice sent. Pay link: ${data.paymentUrl ?? "see list below."}` : data.error || "Could not create invoice.");
-    if (res.ok) {
-      setLines([]);
-      setNotes("");
-      clearPatient();
-      await load();
+    if (!res.ok) {
+      setStatus(data.error || "Could not create order.");
+      return;
     }
+    if (fulfillNow) {
+      const dist = data.distribution;
+      setStatus(
+        dist?.ok
+          ? `Pharmacy order sent${dist.eventideOrderId ? ` · Eventide ${dist.eventideOrderId}` : dist.orderId ? ` · WT ${dist.orderId}` : ""}.`
+          : `Order created but pharmacy forward failed: ${dist?.error || "unknown error"}`,
+      );
+    } else {
+      setStatus(`Invoice sent. Pay link: ${data.paymentUrl ?? "see list below."}`);
+    }
+    setLines([]);
+    setNotes("");
+    clearPatient();
+    await load();
   }
 
   async function resend(orderId: string) {
@@ -256,8 +304,8 @@ export default function AdminInvoicesPage() {
         <p className={adminEyebrow}>Billing</p>
         <h1 className={adminTitle}>Patient invoices</h1>
         <p className={adminMuted}>
-          Pick an existing intake or member, or enter a new client. Full catalog (clinical + shop) is available — set the
-          patient price on each line, then email a pay link. Profit uses the best vendor quote.
+          Pick an existing intake or member, or enter a new client — no full intake required. Email a pay link, or place
+          the order now and send it straight to Eventide / PrescribeUSA through Wellness Tech.
         </p>
       </div>
 
@@ -318,7 +366,37 @@ export default function AdminInvoicesPage() {
         </div>
         <textarea className={adminTextarea} placeholder="Note to patient (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
 
-        <p className="text-[10px] uppercase tracking-[0.16em] text-[#8f6f3e]">2 · Products</p>
+        <p className="text-[10px] uppercase tracking-[0.16em] text-[#8f6f3e]">2 · Pharmacy vendor</p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={pharmacyVendor === "EVENTIDE" ? adminBtnPrimary : adminBtnGhost}
+            onClick={() => {
+              setPharmacyVendor("EVENTIDE");
+              setLines([]);
+              setCategory("All");
+            }}
+          >
+            Eventide / VitaRelay
+          </button>
+          <button
+            type="button"
+            className={pharmacyVendor === "PRESCRIBEUSA" ? adminBtnPrimary : adminBtnGhost}
+            onClick={() => {
+              setPharmacyVendor("PRESCRIBEUSA");
+              setLines([]);
+              setCategory("All");
+            }}
+          >
+            PrescribeUSA
+          </button>
+        </div>
+        <p className="text-sm text-[#6f6251]">
+          Ordering from <strong>{pharmacyVendor === "PRESCRIBEUSA" ? "PrescribeUSA" : "Eventide"}</strong> only — switch
+          vendor clears the cart.
+        </p>
+
+        <p className="text-[10px] uppercase tracking-[0.16em] text-[#8f6f3e]">3 · Products</p>
         <div className="flex flex-wrap gap-2">
           {catalogKinds.map((entry) => (
             <button key={entry.id} type="button" className={kind === entry.id ? adminBtnPrimary : adminBtnGhost} onClick={() => { setKind(entry.id); setCategory("All"); }}>
@@ -328,7 +406,7 @@ export default function AdminInvoicesPage() {
           <input className={`${adminInput} min-w-[180px] flex-1`} placeholder="Search products…" value={search} onChange={(e) => setSearch(e.target.value)} />
           <select className={adminSelect} value={category} onChange={(e) => setCategory(e.target.value)}>
             <option value="All">All categories</option>
-            {categories.map((c) => (
+            {categories.filter((c) => products.some((p) => p.category === c && productVendor(p) === pharmacyVendor)).map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
@@ -364,7 +442,7 @@ export default function AdminInvoicesPage() {
 
         {lines.length ? (
           <div className="space-y-2">
-            <p className="text-[10px] uppercase tracking-[0.16em] text-[#8f6f3e]">3 · Invoice lines</p>
+            <p className="text-[10px] uppercase tracking-[0.16em] text-[#8f6f3e]">4 · Invoice lines</p>
             {lines.map((line) => {
               const product = products.find((row) => row.id === line.productId);
               const landed = product?.landedCost ?? product?.bestVendor?.landedCost ?? null;
@@ -453,9 +531,43 @@ export default function AdminInvoicesPage() {
           <p className="text-sm text-[#2f6b3a]">Your profit: <strong>{money(totals.profit)}</strong></p>
         </div>
 
-        <button type="button" className={adminBtnPrimary} disabled={saving || !fullName || !email || !lines.length} onClick={() => void createInvoice()}>
-          {saving ? "Sending…" : "Create & email pay link"}
-        </button>
+        <p className="text-[10px] uppercase tracking-[0.16em] text-[#8f6f3e]">5 · Ship-to (required for pharmacy send)</p>
+        <div className="grid gap-3 md:grid-cols-2">
+          <input className={adminInput} placeholder="Street address *" value={shipLine1} onChange={(e) => setShipLine1(e.target.value)} />
+          <input className={adminInput} placeholder="Apt / suite" value={shipLine2} onChange={(e) => setShipLine2(e.target.value)} />
+          <input className={adminInput} placeholder="City *" value={shipCity} onChange={(e) => setShipCity(e.target.value)} />
+          <input className={adminInput} placeholder="State *" value={shipState} onChange={(e) => setShipState(e.target.value)} />
+          <input className={adminInput} placeholder="ZIP *" value={shipPostal} onChange={(e) => setShipPostal(e.target.value)} />
+          <input className={adminInput} placeholder="Shipping $" value={shippingTotal} onChange={(e) => setShippingTotal(e.target.value)} />
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={adminBtnPrimary}
+            disabled={saving || !fullName || !email || !lines.length}
+            onClick={() => void createInvoice("pay_link")}
+          >
+            {saving ? "Sending…" : "Create & email pay link"}
+          </button>
+          <button
+            type="button"
+            className={adminBtnGhost}
+            disabled={
+              saving ||
+              !fullName ||
+              !email ||
+              !lines.length ||
+              !shipLine1.trim() ||
+              !shipCity.trim() ||
+              !shipState.trim() ||
+              !shipPostal.trim()
+            }
+            onClick={() => void createInvoice("fulfill_now")}
+          >
+            {saving ? "Sending…" : "Place & send to pharmacy now"}
+          </button>
+        </div>
       </section>
 
       <section className="space-y-3">

@@ -322,6 +322,17 @@ type PrescribeUsaImportRow = {
   sheetId?: string;
 };
 
+function pusaImageForForm(form: string) {
+  const f = form.toLowerCase();
+  if (/pen/.test(f)) {
+    return "https://vitarelay.com/__l5e/assets-v1/7a5eff76-3f46-4d87-8a50-de34ef7f27ff/injection-pen.png";
+  }
+  if (/inj|vial|lyoph|solution/.test(f)) {
+    return "https://vitarelay.com/__l5e/assets-v1/0cffe580-da37-48f8-b0d1-5a07027e056b/lyophilized-powder.png";
+  }
+  return "https://vitarelay.com/__l5e/assets-v1/93425fa8-8402-43ab-ba6b-edf2329a9d39/serum-bottle.png";
+}
+
 function loadPrescribeUsaRows(): PrescribeUsaImportRow[] {
   const candidates = [
     resolve(process.cwd(), "data/pusa-products.json"),
@@ -422,6 +433,7 @@ export async function syncPrescribeUsaCatalog(options?: { activateNew?: boolean 
       (await prisma.product.findUnique({ where: { externalId } })) ||
       (await prisma.product.findFirst({ where: { sku } }));
 
+    const featuredImage = pusaImageForForm(form);
     const data = {
       externalId,
       slug,
@@ -437,6 +449,7 @@ export async function syncPrescribeUsaCatalog(options?: { activateNew?: boolean 
       isPrescription: true,
       controlledSubstance: false,
       wholesalePrice: money(priceCents, true),
+      featuredImage,
       sku,
       vendorId: vendor.id,
       lastSyncedAt: syncedAt,

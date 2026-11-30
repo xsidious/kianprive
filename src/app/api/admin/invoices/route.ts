@@ -17,6 +17,20 @@ const createSchema = z.object({
   createUser: z.boolean().optional().default(true),
   createIntake: z.boolean().optional().default(true),
   send: z.boolean().optional().default(true),
+  /** Skip patient pay link — mark paid and forward to Eventide / PrescribeUSA via WT. */
+  fulfillNow: z.boolean().optional().default(false),
+  preferredVendor: z.enum(["EVENTIDE", "PRESCRIBEUSA"]).optional(),
+  shippingTotal: z.number().min(0).optional(),
+  shippingAddress: z
+    .object({
+      line1: z.string().min(1).max(200),
+      line2: z.string().max(200).optional().nullable(),
+      city: z.string().min(1).max(100),
+      state: z.string().min(2).max(40),
+      postal: z.string().min(3).max(20),
+    })
+    .optional()
+    .nullable(),
   items: z
     .array(
       z.object({
@@ -113,6 +127,7 @@ export async function GET() {
         vendor: { select: { id: true, name: true } },
         vendorOffers: { include: { vendor: { select: { id: true, name: true } } } },
       },
+      // source/category/sku included by default for Eventide vs PrescribeUSA filtering
     }),
     prisma.vendor.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     getShippingConfig(),
@@ -174,7 +189,14 @@ export async function POST(req: Request) {
       entityId: created.id,
       metadata: { orderNumber: created.orderNumber, total: Number(created.total), sent: parsed.data.send !== false },
     });
-    return NextResponse.json({ invoice: created, paymentUrl: created.paymentUrl }, { status: 201 });
+    return NextResponse.json(
+      {
+        invoice: created,
+        paymentUrl: created.paymentUrl,
+        distribution: "distribution" in created ? created.distribution : undefined,
+      },
+      { status: 201 },
+    );
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Could not create invoice." },
