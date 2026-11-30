@@ -27,7 +27,10 @@ export async function POST(req: Request) {
   if (vendor === "prescribeusa" || vendor === "pusa") {
     const result = await syncPrescribeUsaCatalog({ activateNew: true });
     if (!result.ok) {
-      return NextResponse.json({ ok: false, error: "PrescribeUSA sync failed." }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: ("error" in result && result.error) || "PrescribeUSA sync failed." },
+        { status: 400 },
+      );
     }
     const { ok: _ok, ...rest } = result;
     return NextResponse.json({ ok: true, vendor: "prescribeusa", ...rest });

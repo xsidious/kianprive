@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "fs";
+import { resolve } from "path";
 import { prisma } from "@/lib/prisma";
 import {
   absoluteAssetUrl,
@@ -290,7 +292,7 @@ async function ensurePrescribeUsaVendor() {
       data: {
         name,
         email: existing.email || email,
-        notes: "PrescribeUSA pre-filled injectable pens. Separate from Eventide/VitaRelay fulfillment.",
+        notes: "PrescribeUSA catalog (Nov 2026 sheet). Separate from Eventide/VitaRelay fulfillment.",
       },
     });
   }
@@ -300,27 +302,122 @@ async function ensurePrescribeUsaVendor() {
       email,
       contactName: "PrescribeUSA Orders",
       paymentMethod: "ACH",
-      notes: "PrescribeUSA pre-filled injectable pens. Separate from Eventide/VitaRelay fulfillment.",
+      notes: "PrescribeUSA catalog (Nov 2026 sheet). Separate from Eventide/VitaRelay fulfillment.",
     },
   });
 }
 
-/** Upsert PrescribeUSA pens under PrescribeUSA categories (does not call Eventide). */
+type PrescribeUsaImportRow = {
+  sku: string;
+  name: string;
+  category: string;
+  subcategory?: string;
+  form?: string;
+  deliveryMethod?: string;
+  strength?: string;
+  size?: string;
+  wholesaleDollars?: number;
+  priceCents?: number;
+  description?: string;
+  sheetId?: string;
+};
+
+function loadPrescribeUsaRows(): PrescribeUsaImportRow[] {
+  const candidates = [
+    resolve(process.cwd(), "data/pusa-products.json"),
+    resolve(process.cwd(), "../wellness-tech/data/pusa-products.json"),
+  ];
+  for (const path of candidates) {
+    if (!existsSync(path)) continue;
+    const raw = JSON.parse(readFileSync(path, "utf8")) as { products?: PrescribeUsaImportRow[] };
+    if (Array.isArray(raw.products) && raw.products.length) return raw.products;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { prescribeUsaPensCatalog } = require("@/lib/prescribeusa-pens-catalog") as {
+      prescribeUsaPensCatalog: Array<{
+        sku: string;
+        name: string;
+        category: string;
+        size: string;
+        strength: string;
+        priceCents: number;
+        description: string;
+      }>;
+    };
+    return prescribeUsaPensCatalog.map((line) => ({
+      sku: line.sku,
+      name: line.name,
+      category: line.category.replace(/^PrescribeUSA(?:\s*Pens)?(?:\s*·\s*)?/i, "") || "Pens",
+      form: "Pre-Filled Injectable Pen",
+      strength: line.strength,
+      size: line.size,
+      priceCents: line.priceCents,
+      description: line.description,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** Upsert PrescribeUSA catalog from data/pusa-products.json (does not call Eventide). */
 export async function syncPrescribeUsaCatalog(options?: { activateNew?: boolean }) {
-  const { prescribeUsaPensCatalog } = await import("@/lib/prescribeusa-pens-catalog");
+  const rows = loadPrescribeUsaRows();
+  if (!rows.length) {
+    return {
+      ok: false as const,
+      totalRemote: 0,
+      created: 0,
+      updated: 0,
+      offers: 0,
+      skipped: 0,
+      priced: 0,
+      vendorId: "",
+      error: "No PrescribeUSA rows found in data/pusa-products.json.",
+    };
+  }
+
   const vendor = await ensurePrescribeUsaVendor();
   const activateNew = options?.activateNew !== false;
   const syncedAt = new Date();
   let created = 0;
   let updated = 0;
+  let skipped = 0;
+  let priced = 0;
 
-  for (const line of prescribeUsaPensCatalog) {
-    const externalId = `prescribeusa:${line.sku}`;
-    const sku = line.sku.slice(0, 64);
-    const category = line.category.startsWith("PrescribeUSA")
-      ? line.category
-      : `PrescribeUSA · ${line.category}`;
-    const slug = `prescribeusa-${slugify(line.sku)}`.slice(0, 70);
+  for (const line of rows) {
+    const skuRaw = String(line.sku || "").trim();
+    if (!skuRaw || !/^PUSA-/i.test(skuRaw)) {
+      skipped += 1;
+      continue;
+    }
+    const externalId = `prescribeusa:${skuRaw}`;
+    const sku = skuRaw.slice(0, 64);
+    const rawCategory = applyGlpNaming(line.category || "General");
+    const category = rawCategory.startsWith("PrescribeUSA")
+      ? rawCategory
+      : `PrescribeUSA · ${rawCategory}`;
+    const slug = `prescribeusa-${slugify(skuRaw)}`.slice(0, 70);
+    const form = line.form || line.deliveryMethod || "Compound";
+    const strength = [line.strength, line.size].filter(Boolean).join(" · ");
+    const priceCents =
+      line.priceCents != null && Number.isFinite(Number(line.priceCents))
+        ? Math.round(Number(line.priceCents))
+        : Math.round(Number(line.wholesaleDollars || 0) * 100);
+    if (priceCents > 0) priced += 1;
+
+    const description = [
+      line.description || "",
+      line.subcategory ? `Subcategory: ${line.subcategory}` : "",
+      form ? `Form: ${form}` : "",
+      line.strength ? `Strength: ${line.strength}` : "",
+      line.size ? `Size: ${line.size}` : "",
+      line.sheetId ? `PUSA id: ${line.sheetId}` : "",
+      "Source: PrescribeUSA · Nov 2026 sheet",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
     const existing =
       (await prisma.product.findUnique({ where: { externalId } })) ||
       (await prisma.product.findFirst({ where: { sku } }));
@@ -328,18 +425,18 @@ export async function syncPrescribeUsaCatalog(options?: { activateNew?: boolean 
     const data = {
       externalId,
       slug,
-      title: applyGlpNaming(line.name),
-      description: `${line.description}\n\nSource: PrescribeUSA · ${line.sku}`,
+      title: applyGlpNaming(line.name || skuRaw),
+      description,
       category,
-      form: "Pre-Filled Injectable Pen",
-      strength: line.strength,
-      deliveryMethod: "Pre-Filled Injectable Pen",
+      form,
+      strength: strength || null,
+      deliveryMethod: form,
       source: "PRESCRIBEUSA",
       catalogKind: "CLINICAL" as const,
       productClass: "503A",
       isPrescription: true,
       controlledSubstance: false,
-      wholesalePrice: money(line.priceCents, true),
+      wholesalePrice: money(priceCents, true),
       sku,
       vendorId: vendor.id,
       lastSyncedAt: syncedAt,
@@ -368,27 +465,27 @@ export async function syncPrescribeUsaCatalog(options?: { activateNew?: boolean 
       create: {
         productId: product.id,
         vendorId: vendor.id,
-        unitCost: money(line.priceCents, true),
+        unitCost: money(priceCents, true),
         shippingCost: 0,
-        vendorSku: line.sku,
-        notes: "PrescribeUSA pen catalog sync",
+        vendorSku: skuRaw,
+        notes: "PrescribeUSA Nov 2026 sheet sync",
       },
       update: {
-        unitCost: money(line.priceCents, true),
-        vendorSku: line.sku,
-        notes: "PrescribeUSA pen catalog sync",
+        unitCost: money(priceCents, true),
+        vendorSku: skuRaw,
+        notes: "PrescribeUSA Nov 2026 sheet sync",
       },
     });
   }
 
   return {
     ok: true as const,
-    totalRemote: prescribeUsaPensCatalog.length,
+    totalRemote: rows.length,
     created,
     updated,
-    offers: prescribeUsaPensCatalog.length,
-    skipped: 0,
-    priced: prescribeUsaPensCatalog.length,
+    offers: created + updated,
+    skipped,
+    priced,
     vendorId: vendor.id,
   };
 }
