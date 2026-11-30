@@ -14,9 +14,10 @@
 
 1. Partner site (Facial Design, 4everglow, Threefold) or referral partner (Hope & Haven) posts intake to KIAN `POST /api/intake/partner` with `site`.
 2. Provider sends therapy via `upsertTherapyProposal` → KIAN emails patient + calls `notifyPartnerTherapySent`.
-3. Patient pays on `/pay/{token}` → `processOrderCardPayment` → `notifyPartnerTherapyPaid` → `forwardPaidOrderToWellnessTech` with the originating `partnerSite`.
-4. Wellness Tech creates the order under **that partner’s Organization** and places it on VitaRelay Practice API.
-5. VitaRelay status → WT webhook → KIAN `/api/webhooks/wellness-tech-order` → partner webhook.
+3. **Pharmacy desk (staff/physician):** partner `/dashboard/orders` creates a KIAN invoice via `POST /api/partner/invoices` (catalog via `GET /api/partner/invoices`). KIAN creates `KP-INV-*`, emails the patient pay link, and stamps `payload.site` for WT attribution.
+4. Patient pays on `/pay/{token}` → `processOrderCardPayment` → `notifyPartnerTherapyPaid` → `forwardPaidOrderToWellnessTech` with the originating `partnerSite`.
+5. Wellness Tech creates the order under **that partner’s Organization** and places it on VitaRelay Practice API / PrescribeUSA.
+6. VitaRelay status → WT webhook → KIAN `/api/webhooks/wellness-tech-order` → partner webhook.
 
 ## Partner tenancy on Wellness Tech
 
