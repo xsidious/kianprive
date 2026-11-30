@@ -54,6 +54,10 @@ function serializeInvoice(order: {
   createdAt: Date;
   paymentToken: string | null;
   paymentTokenExpiresAt: Date | null;
+  distributionOrderId?: string | null;
+  distributionStatus?: string | null;
+  eventideOrderId?: string | null;
+  distributionSyncError?: string | null;
   items: Array<{ id: string; title: string; quantity: number; unitPrice: unknown; lineTotal: unknown }>;
   intakeSubmission: { id: string; fullName: string } | null;
   vendorPayables: Array<{
@@ -77,6 +81,10 @@ function serializeInvoice(order: {
     createdAt: order.createdAt,
     paymentTokenExpiresAt: order.paymentTokenExpiresAt,
     patientName: order.intakeSubmission?.fullName ?? null,
+    distributionOrderId: order.distributionOrderId ?? null,
+    distributionStatus: order.distributionStatus ?? null,
+    eventideOrderId: order.eventideOrderId ?? null,
+    distributionSyncError: order.distributionSyncError ?? null,
     items: order.items.map((item) => ({
       ...item,
       unitPrice: Number(item.unitPrice),
@@ -103,7 +111,12 @@ export async function GET() {
   const [orders, intakes, members, products, vendors, shipping, pricing] = await Promise.all([
     prisma.order.findMany({
       where: {
-        OR: [{ orderNumber: { startsWith: "KP-INV-" } }, { orderNumber: { startsWith: "KP-THERAPY-" } }, { paymentToken: { not: null } }],
+        OR: [
+          { orderNumber: { startsWith: "KP-INV-" } },
+          { orderNumber: { startsWith: "KP-THERAPY-" } },
+          { orderNumber: { startsWith: "KP-RX-" } },
+          { paymentToken: { not: null } },
+        ],
       },
       orderBy: { createdAt: "desc" },
       take: 80,
