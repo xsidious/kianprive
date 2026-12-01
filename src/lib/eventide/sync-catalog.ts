@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "fs";
 import { resolve } from "path";
 import { prisma } from "@/lib/prisma";
+import { getPricingConfig, suggestedRetailPrice } from "@/lib/commerce/vendor-pricing";
 import {
   absoluteAssetUrl,
   fetchAllCatalog,
@@ -10,6 +11,17 @@ import {
 } from "@/lib/eventide/client";
 
 const PATIENT_MARKUP = 2;
+
+type SyncPricing = Awaited<ReturnType<typeof getPricingConfig>>;
+
+/**
+ * Retail price for a clinical item = vendor cost + admin margin (Admin → Pricing).
+ * Returns null when the vendor cost is unknown so we never invent a price.
+ */
+function clinicalRetailFromCost(cost: number | null | undefined, pricing: SyncPricing) {
+  if (cost == null || !(cost > 0)) return null;
+  return suggestedRetailPrice({ landedCost: cost, pricing, outboundShipping: 0 });
+}
 
 function money(centsOrDollars: number, fromCents = false) {
   const n = fromCents ? centsOrDollars / 100 : centsOrDollars;
@@ -142,6 +154,7 @@ export async function syncEventideCatalog(options?: { activateNew?: boolean }) {
 
   const vendor = await ensureEventideVendor();
   const prices = await priceMapFromVitaRelay();
+  const pricing = await getPricingConfig();
   const activateNew = options?.activateNew !== false;
 
   let created = 0;
@@ -172,16 +185,18 @@ export async function syncEventideCatalog(options?: { activateNew?: boolean }) {
     const wholesale = prices.get(row.id) ?? null;
     const controlledSubstance = Boolean(row.controlled_substance);
     const syncedAt = new Date();
-    // Clinical compounds stay unpriced for customers; admin sets invoice/therapy sell price.
-    // Retail (rare RUO) may keep a suggested markup for the shop.
+    // Clinical items: cost + admin margin. Retail (rare RUO) uses the shop markup.
     const sellPrice =
       catalogKind === "CLINICAL"
-        ? 0
+        ? clinicalRetailFromCost(wholesale, pricing)
         : wholesale != null
           ? money(wholesale * PATIENT_MARKUP)
           : null;
 
     const existing = await prisma.product.findUnique({ where: { externalId } });
+    // Never overwrite a clinical price an admin already set by hand.
+    const keepManualClinicalPrice =
+      catalogKind === "CLINICAL" && existing != null && Number(existing.price) > 0;
 
     const product = await prisma.product.upsert({
       where: { externalId },
@@ -225,11 +240,13 @@ export async function syncEventideCatalog(options?: { activateNew?: boolean }) {
         ...(wholesale != null
           ? {
               wholesalePrice: wholesale,
-              ...(catalogKind === "CLINICAL" ? { price: 0 } : { price: sellPrice ?? undefined }),
+              ...(catalogKind === "CLINICAL"
+                ? keepManualClinicalPrice || sellPrice == null
+                  ? {}
+                  : { price: sellPrice }
+                : { price: sellPrice ?? undefined }),
             }
-          : catalogKind === "CLINICAL"
-            ? { price: 0 }
-            : {}),
+          : {}),
         ...(featuredImage ? { featuredImage } : {}),
         sku: vendorSku.slice(0, 64),
         vendorId: vendor.id,
@@ -389,6 +406,7 @@ export async function syncPrescribeUsaCatalog(options?: { activateNew?: boolean 
   }
 
   const vendor = await ensurePrescribeUsaVendor();
+  const pricing = await getPricingConfig();
   const activateNew = options?.activateNew !== false;
   const syncedAt = new Date();
   let created = 0;
@@ -456,12 +474,20 @@ export async function syncPrescribeUsaCatalog(options?: { activateNew?: boolean 
       ...(existing?.status === "ARCHIVED" ? {} : { status: "ACTIVE" as const }),
     };
 
+    const costDollars = money(priceCents, true);
+    const retail = clinicalRetailFromCost(costDollars, pricing);
+    // Fill retail from cost + margin, but never overwrite a price an admin set by hand.
+    const needsRetail = retail != null && (!existing || Number(existing.price) <= 0);
+
     const product = existing
-      ? await prisma.product.update({ where: { id: existing.id }, data })
+      ? await prisma.product.update({
+          where: { id: existing.id },
+          data: needsRetail ? { ...data, price: retail } : data,
+        })
       : await prisma.product.create({
           data: {
             ...data,
-            price: 0,
+            price: retail ?? 0,
             status: activateNew ? "ACTIVE" : "DRAFT",
             inventoryQty: 100,
             trackInventory: false,
