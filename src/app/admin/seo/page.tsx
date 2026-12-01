@@ -32,6 +32,7 @@ export default async function AdminSeoPage() {
       },
     }),
     prisma.product.findMany({
+      where: { status: { not: "ARCHIVED" } },
       orderBy: { updatedAt: "desc" },
       take: 20,
       select: {

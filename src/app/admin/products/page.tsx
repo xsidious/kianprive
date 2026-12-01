@@ -77,7 +77,8 @@ const emptyVariant = (): Variant => ({
 });
 
 export default function AdminProductsPage() {
-  const [products, setProducts] = useState<Product[]>([]);
+  const [allProducts, setProducts] = useState<Product[]>([]);
+  const [view, setView] = useState<"CATALOG" | "UNUSABLE">("CATALOG");
   const [status, setStatus] = useState("");
   const [catalogFilter, setCatalogFilter] = useState<"ALL" | "RETAIL" | "CLINICAL">("ALL");
   const [categoryFilter, setCategoryFilter] = useState("All");
@@ -325,6 +326,12 @@ export default function AdminProductsPage() {
     }
   }
 
+  // "Unusable" = archived (e.g. no vendor cost). Kept fully separate from the working catalog.
+  const unusableProducts = useMemo(() => allProducts.filter((p) => p.status === "ARCHIVED"), [allProducts]);
+  const products = useMemo(
+    () => (view === "UNUSABLE" ? unusableProducts : allProducts.filter((p) => p.status !== "ARCHIVED")),
+    [allProducts, unusableProducts, view],
+  );
   const activeCount = useMemo(() => products.filter((p) => p.status === "ACTIVE").length, [products]);
   const clinicalCount = useMemo(
     () => products.filter((p) => p.catalogKind === "CLINICAL").length,
@@ -361,11 +368,38 @@ export default function AdminProductsPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className={adminEyebrow}>Catalog</p>
-          <h1 className={adminTitle}>Products</h1>
+          <h1 className={adminTitle}>{view === "UNUSABLE" ? "Unusable products" : "Products"}</h1>
           <p className={adminMuted}>
-            Retail shop products and clinical therapeutics. Set retail prices on clinical items before providers can
-            send therapy proposals.
+            {view === "UNUSABLE"
+              ? "Archived products (for example, no vendor cost or price). They are hidden from the shop, invoices, partners and providers. To bring one back, add its price and set status to Active."
+              : "Retail shop products and clinical therapeutics. Set retail prices on clinical items before providers can send therapy proposals."}
           </p>
+          <div className="mt-3 flex gap-2">
+            {(
+              [
+                ["CATALOG", `Catalog (${allProducts.length - unusableProducts.length})`],
+                ["UNUSABLE", `Unusable (${unusableProducts.length})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setView(key);
+                  setCatalogFilter("ALL");
+                  setVendorFilter("ALL");
+                  setCategoryFilter("All");
+                }}
+                className={`rounded-full border px-3 py-1.5 text-xs uppercase tracking-[0.12em] ${
+                  view === key
+                    ? "border-[#1f1a15] bg-[#1f1a15] text-white"
+                    : "border-[#d8cbb5] text-[#6f6251]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <button

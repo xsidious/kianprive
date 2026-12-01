@@ -28,7 +28,8 @@ export async function GET() {
 
   const [catalog, records, vendors, intakes, shipping, pricing] = await Promise.all([
     prisma.product.findMany({
-      where: { catalogKind: ProductCatalogKind.CLINICAL },
+      // Archived ("unusable") products are kept out of the working catalog.
+      where: { catalogKind: ProductCatalogKind.CLINICAL, status: { not: "ARCHIVED" } },
       orderBy: [{ isPrescription: "desc" }, { title: "asc" }],
       include: {
         vendor: { select: { id: true, name: true } },
