@@ -350,6 +350,17 @@ function pusaImageForForm(form: string) {
   return "https://vitarelay.com/__l5e/assets-v1/93425fa8-8402-43ab-ba6b-edf2329a9d39/serum-bottle.png";
 }
 
+/** Portal product id (sheetId) -> mirrored real product photo under /public/vendor/prescribeusa. */
+function loadPrescribeUsaImageMap(): Record<string, string> {
+  try {
+    const path = resolve(process.cwd(), "data/pusa-images.json");
+    if (!existsSync(path)) return {};
+    return JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
 function loadPrescribeUsaRows(): PrescribeUsaImportRow[] {
   const candidates = [
     resolve(process.cwd(), "data/pusa-products.json"),
@@ -406,6 +417,7 @@ export async function syncPrescribeUsaCatalog(options?: { activateNew?: boolean 
   }
 
   const vendor = await ensurePrescribeUsaVendor();
+  const pusaImages = loadPrescribeUsaImageMap();
   const pricing = await getPricingConfig();
   const activateNew = options?.activateNew !== false;
   const syncedAt = new Date();
@@ -451,7 +463,12 @@ export async function syncPrescribeUsaCatalog(options?: { activateNew?: boolean 
       (await prisma.product.findUnique({ where: { externalId } })) ||
       (await prisma.product.findFirst({ where: { sku } }));
 
-    const featuredImage = pusaImageForForm(form);
+    // Real PrescribeUSA portal photo when we have one; otherwise keep whatever image the
+    // product already has, falling back to the generic form image for brand-new rows.
+    const featuredImage =
+      (line.sheetId ? pusaImages[line.sheetId] : undefined) ||
+      existing?.featuredImage ||
+      pusaImageForForm(form);
     const data = {
       externalId,
       slug,
