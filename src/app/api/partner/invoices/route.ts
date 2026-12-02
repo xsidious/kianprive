@@ -73,6 +73,13 @@ export async function GET(request: Request) {
     take: 800,
   });
 
+  const origin = (process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
+  const absoluteImage = (src: string | null) => {
+    if (!src) return null;
+    if (/^https?:\/\//i.test(src)) return src;
+    return `${origin}${src.startsWith("/") ? "" : "/"}${src}`;
+  };
+
   return NextResponse.json({
     ok: true,
     site: siteHeader,
@@ -82,6 +89,7 @@ export async function GET(request: Request) {
       const sell = Number(product.price) > 0 ? Number(product.price) : wholesale;
       return {
         id: product.id,
+        image: absoluteImage(product.featuredImage),
         sku: product.sku,
         name: product.title,
         title: product.title,
