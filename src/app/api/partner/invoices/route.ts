@@ -67,11 +67,20 @@ export async function GET(request: Request) {
   }
 
   const shipping = await getShippingConfig();
-  const products = await prisma.product.findMany({
-    where: { status: "ACTIVE", sku: { not: null } },
+  // No row cap: a cap sorted by category silently dropped every PrescribeUSA product.
+  // Bloodwork, exosome, and devices are staff-fulfilled (KIAN pay link), not clinic pharmacy lines.
+  const allProducts = await prisma.product.findMany({
+    where: {
+      status: "ACTIVE",
+      sku: { not: null },
+      AND: [{ OR: [{ source: null }, { source: { notIn: ["LAB", "EXOSOME", "EQUIPMENT"] } }] }],
+    },
     orderBy: [{ category: "asc" }, { title: "asc" }],
-    take: 800,
   });
+  // Never offer an unpriced line — an invoice needs a price above $0.
+  const products = allProducts.filter(
+    (product) => Number(product.price) > 0 || Number(product.wholesalePrice ?? 0) > 0,
+  );
 
   const origin = (process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
   const absoluteImage = (src: string | null) => {
@@ -96,7 +105,6 @@ export async function GET(request: Request) {
         category: product.category,
         form: product.form,
         strength: product.strength,
-        size: product.size,
         priceCents: Math.round(sell * 100),
         price: sell,
         wholesalePrice: wholesale,
