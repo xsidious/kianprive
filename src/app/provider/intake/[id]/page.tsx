@@ -261,7 +261,7 @@ export default function ProviderIntakeDetailPage() {
       {canPrescribe ? (
         <div className="space-y-2">
           <p className="px-1 text-[10px] uppercase tracking-[0.16em] text-[#8f6f3e]">2 · Therapy plan</p>
-          <IntakeTherapyPicker intakeSubmissionId={id} onSaved={() => void load()} />
+          <IntakeTherapyPicker intakeSubmissionId={id} allowPricing onSaved={() => void load()} />
         </div>
       ) : (
         <section className={`${adminPanel} p-5 text-sm text-[#6f6251]`}>

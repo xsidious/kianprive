@@ -209,7 +209,13 @@ export default function ProviderDirectOrderPage() {
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium text-[#1f1a15]">{product.title}</span>
                   <span className="block text-xs text-[#6f6251]">
-                    {product.category} · {product.sku} · ${product.suggestedPrice.toFixed(2)}
+                    {product.category} · {product.sku}
+                  </span>
+                  <span className="mt-0.5 block text-xs">
+                    <span className="text-[#6f6251]">
+                      Cost of goods {product.wholesalePrice > 0 ? `$${product.wholesalePrice.toFixed(2)}` : "not set"}
+                    </span>
+                    <span className="font-medium text-[#8f6f3e]"> · Suggested ${product.suggestedPrice.toFixed(2)}</span>
                   </span>
                 </span>
               </button>
@@ -225,7 +231,13 @@ export default function ProviderDirectOrderPage() {
             const product = products.find((p) => p.id === line.productId);
             return (
               <div key={line.productId} className="flex flex-wrap items-center gap-3 text-sm">
-                <span className="min-w-[200px] flex-1 font-medium">{product?.title}</span>
+                <span className="min-w-[200px] flex-1">
+                  <span className="block font-medium">{product?.title}</span>
+                  <span className="block text-xs text-[#6f6251]">
+                    Cost of goods {product && product.wholesalePrice > 0 ? `$${product.wholesalePrice.toFixed(2)}` : "not set"}
+                    {" · "}Suggested ${(product?.suggestedPrice ?? 0).toFixed(2)}
+                  </span>
+                </span>
                 <label className="flex items-center gap-1">
                   Qty
                   <input

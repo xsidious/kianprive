@@ -192,6 +192,13 @@ async function retryWellnessTechPharmacySubmit(
  * After KIAN collects payment, place the same product lines on Wellness Tech Distribution.
  * Wellness Tech submits 503A lines to the Eventide / VitaRelay Practice API. Payment on KIAN is not rolled back if this fails.
  */
+/** Product.source values that never go to a pharmacy (staff fulfill these). */
+const MANUAL_FULFILLMENT_SOURCES = new Set(["LAB", "EXOSOME", "EQUIPMENT"]);
+
+export function isManualFulfillmentSource(source: string | null | undefined) {
+  return MANUAL_FULFILLMENT_SOURCES.has(String(source || "").toUpperCase());
+}
+
 export async function forwardPaidOrderToWellnessTech(
   orderId: string,
   options?: { force?: boolean },
@@ -296,8 +303,19 @@ export async function forwardPaidOrderToWellnessTech(
     return { ok: false as const, skipped: true, error: "No product lines." };
   }
 
+  // Bloodwork, exosome, and devices are fulfilled by staff, not by the pharmacy network.
+  const pharmacyItems = order.items.filter((item) => !isManualFulfillmentSource(item.product.source));
+  if (!pharmacyItems.length) {
+    return {
+      ok: true as const,
+      skipped: true as const,
+      manual: true as const,
+      note: "Order has no pharmacy lines (bloodwork / exosome / device). Fulfilled manually.",
+    };
+  }
+
   const email = (order.email || order.intakeSubmission?.email || order.user?.email || "").trim().toLowerCase();
-  const lines = order.items
+  const lines = pharmacyItems
     .map((item) => {
       const platformProductId = eventidePlatformId(item);
       // WT catalog is keyed by local SKU (e.g. AA-GSH); Eventide UUID goes as platformProductId.

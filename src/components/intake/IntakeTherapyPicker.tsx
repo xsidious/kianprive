@@ -150,11 +150,17 @@ export function IntakeTherapyPicker({
         allowPricing ? fetch("/api/admin/commerce/shipping") : Promise.resolve(null),
       ]);
       let catalog: ClinicalProduct[] = [];
+      let catalogShipping: { flatRate?: number; alwaysFree?: boolean } | null = null;
       if (catalogRes.ok) {
-        const data = (await catalogRes.json()) as { products: ClinicalProduct[]; categories: string[] };
+        const data = (await catalogRes.json()) as {
+          products: ClinicalProduct[];
+          categories: string[];
+          shipping?: { flatRate?: number; alwaysFree?: boolean };
+        };
         catalog = data.products ?? [];
         setProducts(catalog);
         setCategories(data.categories ?? []);
+        catalogShipping = data.shipping ?? null;
       }
       let persistedShipping = false;
       if (proposalRes.ok) {
@@ -212,10 +218,14 @@ export function IntakeTherapyPicker({
           );
         }
       }
-      if (shippingRes && shippingRes.ok && !persistedShipping) {
-        const shipData = (await shippingRes.json()) as { config?: { flatRate?: number; alwaysFree?: boolean } };
-        if (shipData.config?.alwaysFree) setShipping("0");
-        else if (shipData.config?.flatRate != null) setShipping(String(shipData.config.flatRate));
+      if (allowPricing && !persistedShipping) {
+        // Admin endpoint when available; physicians fall back to the shipping rate the catalog returns.
+        const shipData =
+          shippingRes && shippingRes.ok
+            ? ((await shippingRes.json()) as { config?: { flatRate?: number; alwaysFree?: boolean } }).config
+            : catalogShipping;
+        if (shipData?.alwaysFree) setShipping("0");
+        else if (shipData?.flatRate != null) setShipping(String(shipData.flatRate));
       }
       setLoading(false);
     })();
@@ -592,11 +602,13 @@ export function IntakeTherapyPicker({
                                 <p className="text-[#6f6251]">
                                   {product.bestVendor?.vendorName
                                     ? `${product.bestVendor.vendorName.slice(0, 18)}${product.bestVendor.vendorName.length > 18 ? "…" : ""}`
-                                    : "Cost"}{" "}
+                                    : "Cost of goods"}{" "}
                                   ${cost.toFixed(2)}
                                 </p>
-                                <p className="mt-0.5 font-medium text-[#8f6f3e]">2× → ${suggest.toFixed(2)}</p>
+                                <p className="mt-0.5 font-medium text-[#8f6f3e]">Suggested ${suggest.toFixed(2)}</p>
                               </>
+                            ) : suggest > 0 ? (
+                              <p className="font-medium text-[#8f6f3e]">Price ${suggest.toFixed(2)}</p>
                             ) : (
                               <p className="text-[#8a4b3c]">Add vendor cost</p>
                             )}
@@ -744,11 +756,11 @@ export function IntakeTherapyPicker({
                         </div>
                         {allowPricing ? (
                           <p className="text-[11px] text-[#6f6251]">
-                            Cost ${productLanded(line.product).toFixed(2)}
+                            Cost of goods ${productLanded(line.product).toFixed(2)}
                             {line.product.bestVendor
                               ? ` (${line.product.bestVendor.vendorName})`
                               : ""}
-                            {" · 2× suggest $"}
+                            {" · Suggested $"}
                             {suggestedProductUnitPrice(line.product).toFixed(2)}
                           </p>
                         ) : null}

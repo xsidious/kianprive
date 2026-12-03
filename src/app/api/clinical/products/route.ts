@@ -6,6 +6,11 @@ import { canAccessAdmin, canAccessProviderPortal } from "@/lib/rbac";
 import { getPricingConfig, serializeProductWithVendorPricing } from "@/lib/commerce/vendor-pricing";
 import { getShippingConfig } from "@/lib/commerce/shipping";
 
+/** Therapy-orderable products. Excludes pay-link-only sources; keeps products with no source set. */
+const ORDERABLE_SOURCE = {
+  OR: [{ source: null }, { source: { notIn: ["EQUIPMENT", "EXOSOME"] } }],
+};
+
 /**
  * Clinical therapeutics catalog for physicians and admin only.
  * Not a public or member storefront.
@@ -31,6 +36,8 @@ export async function GET(req: Request) {
       where: {
         catalogKind: ProductCatalogKind.CLINICAL,
         status: ProductStatus.ACTIVE,
+        // Exosome and devices (Celexo PRO) are paid through a KIAN pay link, not ordered as therapy lines.
+        AND: [ORDERABLE_SOURCE],
         ...(category ? { category } : {}),
         ...(q
           ? {
@@ -56,30 +63,34 @@ export async function GET(req: Request) {
         deliveryMethod: true,
         featuredImage: true,
         isPrescription: true,
-        price: isAdmin,
-        wholesalePrice: isAdmin,
-        status: isAdmin,
-        vendorId: isAdmin,
-        sku: isAdmin,
-        vendor: isAdmin ? { select: { id: true, name: true } } : false,
-        vendorOffers: isAdmin
-          ? { include: { vendor: { select: { id: true, name: true } } } }
-          : false,
+        price: true,
+        wholesalePrice: true,
+        status: true,
+        vendorId: true,
+        sku: true,
+        vendor: { select: { id: true, name: true } },
+        vendorOffers: { include: { vendor: { select: { id: true, name: true } } } },
       },
     }),
     prisma.product.findMany({
-      where: { catalogKind: ProductCatalogKind.CLINICAL, status: ProductStatus.ACTIVE },
+      where: { catalogKind: ProductCatalogKind.CLINICAL, status: ProductStatus.ACTIVE, AND: [ORDERABLE_SOURCE] },
       select: { category: true },
       distinct: ["category"],
       orderBy: { category: "asc" },
     }),
-    isAdmin ? getShippingConfig() : Promise.resolve(null),
-    isAdmin ? getPricingConfig() : Promise.resolve(null),
+    getShippingConfig(),
+    getPricingConfig(),
   ]);
 
   return NextResponse.json({
     products: products.map((p) => {
+      const enriched = serializeProductWithVendorPricing(
+        p as Parameters<typeof serializeProductWithVendorPricing>[0],
+        shipping,
+        pricing,
+      );
       if (!isAdmin) {
+        // Physicians see cost of goods and the suggested price. Vendor names and offers stay admin-only.
         return {
           id: p.id,
           slug: p.slug,
@@ -92,11 +103,12 @@ export async function GET(req: Request) {
           deliveryMethod: p.deliveryMethod,
           featuredImage: p.featuredImage,
           isPrescription: p.isPrescription,
+          price: Number((p as { price?: unknown }).price ?? 0),
+          wholesalePrice: enriched.landedCost ?? undefined,
+          landedCost: enriched.landedCost,
+          suggestedPrice: enriched.suggestedPrice,
         };
       }
-      const enriched = shipping && pricing
-        ? serializeProductWithVendorPricing(p as Parameters<typeof serializeProductWithVendorPricing>[0], shipping, pricing)
-        : null;
       return {
         id: p.id,
         slug: p.slug,
@@ -114,15 +126,13 @@ export async function GET(req: Request) {
           (p as { wholesalePrice?: unknown }).wholesalePrice != null
             ? Number((p as { wholesalePrice: unknown }).wholesalePrice)
             : undefined,
-        vendorOffers: enriched?.vendorOffers,
-        bestVendor: enriched?.bestVendor,
-        suggestedPrice: enriched?.suggestedPrice,
-        landedCost: enriched?.landedCost,
+        vendorOffers: enriched.vendorOffers,
+        bestVendor: enriched.bestVendor,
+        suggestedPrice: enriched.suggestedPrice,
+        landedCost: enriched.landedCost,
       };
     }),
     categories: categories.map((c) => c.category).filter(Boolean) as string[],
-    ...(isAdmin && shipping && pricing
-      ? { shipping, pricing }
-      : {}),
+    ...(isAdmin ? { shipping, pricing } : { shipping: { flatRate: shipping.flatRate, alwaysFree: shipping.alwaysFree } }),
   });
 }
