@@ -83,7 +83,7 @@ function sourceKey(submission: IntakeSubmission): SourceFilter {
 function sourceLabel(submission: IntakeSubmission) {
   const source = submission.payload?.source;
   if (source === "wellness-hub") return "Wellness Hub";
-  if (source === "celexo-exosome") return "Celexo / Exosome";
+  if (source === "celexo-exosome") return "Exosome";
   if (source === "icoone") return "Icoone";
   if (source === "facial-design") return "Facial Design Studio";
   if (source === "4everglow") return "4everglow Wellness";
@@ -241,7 +241,6 @@ export default function AdminIntakePage() {
             ["facial-design", "Facial Design Studio"],
             ["4everglow", "4everglow Wellness"],
             ["threefold-strength", "Threefold Strength"],
-            ["hope-and-haven", "Hope & Haven (referral)"],
             ["kian", "KIAN / Wellness Hub"],
           ] as const
         ).map(([id, label]) => (

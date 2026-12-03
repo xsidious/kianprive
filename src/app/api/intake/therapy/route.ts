@@ -91,7 +91,8 @@ export async function GET(req: Request) {
     listProposalsForIntake(intakeSubmissionId),
   ]);
   const priceOpts = {
-    includePrices: isAdmin,
+    // Admin and the prescribing provider see line prices; members only see the pay total.
+    includePrices: isAdmin || Boolean(partnerId),
     // Member may see pay total only for Accept & Pay CTA
     includePayTotal: isAdmin || isMember,
   };
@@ -185,7 +186,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       proposal: proposal
         ? serializeProposal(proposal, {
-            includePrices: isAdmin,
+            includePrices: isAdmin || Boolean(providerPartnerId),
             includePayTotal: false,
           })
         : null,
