@@ -215,15 +215,18 @@ export function PersonRow({
 
 export function Field({
   label,
+  hint,
   children,
 }: {
   label: string;
+  hint?: string;
   children: ReactNode;
 }) {
   return (
     <label className="block space-y-1.5 [&_select]:w-full">
       <span className="text-[10px] uppercase tracking-[0.16em] text-[#8f6f3e]">{label}</span>
       {children}
+      {hint ? <span className="block text-xs leading-snug text-[#7a6a55]">{hint}</span> : null}
     </label>
   );
 }
