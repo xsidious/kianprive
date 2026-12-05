@@ -1,12 +1,16 @@
-import { z } from "zod";
 import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { rateLimit } from "@/lib/anti-bot";
 
+export {
+  assertStrongPassword,
+  formatAccountCreateError,
+  PASSWORD_HINT,
+  PASSWORD_MIN_LENGTH,
+  strongPasswordSchema,
+} from "@/lib/password-policy";
+
 export const BCRYPT_COST = 12;
-export const PASSWORD_MIN_LENGTH = 12;
-export const PASSWORD_HINT =
-  "At least 12 characters with upper and lower case, a number, and a symbol.";
 
 const FAIL_WINDOW_MS = 15 * 60 * 1000;
 const FAIL_LIMIT = 5;
@@ -26,44 +30,6 @@ export async function authTimingPad() {
   const ms = 320 + Math.floor(Math.random() * 280);
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
-
-export function assertStrongPassword(password: string) {
-  if (password.length < PASSWORD_MIN_LENGTH) {
-    return { ok: false as const, error: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.` };
-  }
-  if (password.length > 128) {
-    return { ok: false as const, error: "Password is too long." };
-  }
-  if (!/[a-z]/.test(password) || !/[A-Z]/.test(password)) {
-    return { ok: false as const, error: "Password needs upper and lower case letters." };
-  }
-  if (!/[0-9]/.test(password)) {
-    return { ok: false as const, error: "Password needs at least one number." };
-  }
-  if (!/[^A-Za-z0-9]/.test(password)) {
-    return { ok: false as const, error: "Password needs at least one symbol." };
-  }
-  const lowered = password.toLowerCase();
-  if (
-    ["password", "kianprive", "kian", "wellnesstech", "1234567890", "qwertyuiop"].some((w) =>
-      lowered.includes(w),
-    )
-  ) {
-    return { ok: false as const, error: "Choose a less common password." };
-  }
-  return { ok: true as const };
-}
-
-export const strongPasswordSchema = z
-  .string()
-  .min(PASSWORD_MIN_LENGTH)
-  .max(128)
-  .superRefine((value, ctx) => {
-    const check = assertStrongPassword(value);
-    if (!check.ok) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: check.error });
-    }
-  });
 
 export async function assertNotRateLimited(ip: string, email: string) {
   const byIp = rateLimit(`kian-auth-ip:${ip}`, IP_LOGIN_LIMIT, IP_LOGIN_WINDOW_MS);

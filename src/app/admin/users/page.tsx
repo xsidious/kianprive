@@ -18,6 +18,7 @@ import {
 } from "@/components/admin/people-ui";
 import { adminBtnGhost, adminBtnPrimary, adminInput, adminSelect } from "@/components/admin/ui";
 import { memberProfileFromRecord, type MemberProfileDraft } from "@/lib/account/member-profile";
+import { assertStrongPassword, PASSWORD_HINT } from "@/lib/password-policy";
 
 type NetworkProfile = {
   id: string;
@@ -262,6 +263,12 @@ export default function AdminUsersPage() {
     event.preventDefault();
     setCreating(true);
     setCreateError("");
+    const passwordCheck = assertStrongPassword(createForm.password);
+    if (!passwordCheck.ok) {
+      setCreateError(passwordCheck.error);
+      setCreating(false);
+      return;
+    }
     const response = await fetch("/api/admin/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -418,8 +425,8 @@ export default function AdminUsersPage() {
           <Field label="Email">
             <TextInput type="email" value={createForm.email} onChange={(event) => setCreateForm((form) => ({ ...form, email: event.target.value }))} required />
           </Field>
-          <Field label="Password">
-            <TextInput type="password" autoComplete="new-password" value={createForm.password} onChange={(event) => setCreateForm((form) => ({ ...form, password: event.target.value }))} required />
+          <Field label="Password" hint={PASSWORD_HINT}>
+            <TextInput type="password" autoComplete="new-password" minLength={12} value={createForm.password} onChange={(event) => setCreateForm((form) => ({ ...form, password: event.target.value }))} required />
           </Field>
           <Field label="Role">
             <select value={createForm.role} onChange={(event) => setCreateForm((form) => ({ ...form, role: event.target.value }))} className={adminSelect}>

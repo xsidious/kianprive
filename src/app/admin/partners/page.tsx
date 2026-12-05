@@ -20,6 +20,7 @@ import {
 } from "@/components/admin/people-ui";
 import { adminBtnGhost, adminBtnPrimary, adminInput, adminSelect } from "@/components/admin/ui";
 import { parseCommissionOverride } from "@/lib/commission-parse";
+import { assertStrongPassword, PASSWORD_HINT } from "@/lib/password-policy";
 
 const SERVICE_OPTIONS = [
   "telemedicine",
@@ -225,6 +226,12 @@ export default function AdminPartnersPage() {
     event.preventDefault();
     setCreating(true);
     setCreateError("");
+    const passwordCheck = assertStrongPassword(createForm.password);
+    if (!passwordCheck.ok) {
+      setCreateError(passwordCheck.error);
+      setCreating(false);
+      return;
+    }
     const res = await fetch("/api/admin/partners", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -370,7 +377,9 @@ export default function AdminPartnersPage() {
           <Field label="Account name"><TextInput required value={createForm.name} onChange={(event) => setCreateForm({ ...createForm, name: event.target.value })} /></Field>
           <Field label="Display name"><TextInput required value={createForm.displayName} onChange={(event) => setCreateForm({ ...createForm, displayName: event.target.value })} /></Field>
           <Field label="Login email"><TextInput required type="email" value={createForm.email} onChange={(event) => setCreateForm({ ...createForm, email: event.target.value })} /></Field>
-          <Field label="Temporary password"><TextInput required type="password" minLength={12} value={createForm.password} onChange={(event) => setCreateForm({ ...createForm, password: event.target.value })} /></Field>
+          <Field label="Temporary password" hint={PASSWORD_HINT}>
+            <TextInput required type="password" minLength={12} autoComplete="new-password" value={createForm.password} onChange={(event) => setCreateForm({ ...createForm, password: event.target.value })} />
+          </Field>
           <Field label="Legal name"><TextInput value={createForm.legalName} onChange={(event) => setCreateForm({ ...createForm, legalName: event.target.value })} /></Field>
           <Field label="Specialty"><TextInput value={createForm.specialty} onChange={(event) => setCreateForm({ ...createForm, specialty: event.target.value })} /></Field>
           <Field label="Phone"><TextInput value={createForm.phone} onChange={(event) => setCreateForm({ ...createForm, phone: event.target.value })} /></Field>

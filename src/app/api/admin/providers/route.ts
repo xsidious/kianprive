@@ -7,7 +7,8 @@ import { prisma } from "@/lib/prisma";
 import { generatePartnerCode, writeAuditLog } from "@/lib/partners";
 import { attachNetworkProfile } from "@/lib/network-profile";
 import { getBookingOptionIds } from "@/lib/services/booking-options";
-import { BCRYPT_COST, strongPasswordSchema } from "@/lib/auth-security";
+import { BCRYPT_COST, formatAccountCreateError, strongPasswordSchema } from "@/lib/auth-security";
+import { PASSWORD_HINT } from "@/lib/password-policy";
 
 const assignmentSchema = z.object({
   serviceSlug: z.string().min(1),
@@ -16,14 +17,14 @@ const assignmentSchema = z.object({
 });
 
 const createSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email(),
-  password: strongPasswordSchema,
-  displayName: z.string().min(2),
+  name: z.string().trim().min(2, "Name must be at least 2 characters."),
+  email: z.string().trim().email("Enter a valid email."),
+  password: z.string().optional(),
+  displayName: z.string().trim().min(2, "Display name must be at least 2 characters."),
   phone: z.string().optional(),
   specialty: z.string().optional(),
-  defaultServiceCommissionPct: z.number().min(0).max(100).optional(),
-  defaultProductCommissionPct: z.number().min(0).max(100).optional(),
+  defaultServiceCommissionPct: z.coerce.number().min(0).max(100).optional(),
+  defaultProductCommissionPct: z.coerce.number().min(0).max(100).optional(),
   status: z.enum(["INVITED", "ACTIVE", "SUSPENDED"]).optional(),
   serviceAssignments: z.array(assignmentSchema).optional(),
 });
@@ -104,7 +105,10 @@ export async function POST(req: Request) {
   if (!parsed.success) {
     return NextResponse.json(
       {
-        error: "Check all fields: name, email, password (min 8 characters), and display name are required.",
+        error: formatAccountCreateError(
+          parsed.error,
+          "Name, email, and display name are required. Temporary password needs 12+ characters with upper/lower case, a number, and a symbol.",
+        ),
         details: parsed.error.flatten(),
       },
       { status: 400 },
@@ -146,8 +150,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ provider: attached.profile, attachedToExistingUser: true }, { status: 201 });
   }
 
+  const passwordCheck = strongPasswordSchema.safeParse(parsed.data.password ?? "");
+  if (!passwordCheck.success) {
+    return NextResponse.json(
+      {
+        error: formatAccountCreateError(passwordCheck.error, PASSWORD_HINT),
+        details: passwordCheck.error.flatten(),
+      },
+      { status: 400 },
+    );
+  }
+
   try {
-    const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_COST);
+    const passwordHash = await bcrypt.hash(passwordCheck.data, BCRYPT_COST);
     let partnerCode = generatePartnerCode(parsed.data.displayName);
     while (await prisma.partnerProfile.findUnique({ where: { partnerCode } })) {
       partnerCode = generatePartnerCode(parsed.data.displayName);

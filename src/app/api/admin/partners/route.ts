@@ -5,20 +5,21 @@ import { requireAdminAccess } from "@/lib/admin-guard";
 import { prisma } from "@/lib/prisma";
 import { generatePartnerCode, writeAuditLog } from "@/lib/partners";
 import { attachNetworkProfile } from "@/lib/network-profile";
-import { BCRYPT_COST, strongPasswordSchema } from "@/lib/auth-security";
+import { BCRYPT_COST, formatAccountCreateError, strongPasswordSchema } from "@/lib/auth-security";
+import { PASSWORD_HINT } from "@/lib/password-policy";
 
 const createSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email(),
-  password: strongPasswordSchema,
-  displayName: z.string().min(2),
+  name: z.string().trim().min(2, "Name must be at least 2 characters."),
+  email: z.string().trim().email("Enter a valid email."),
+  password: z.string().optional(),
+  displayName: z.string().trim().min(2, "Display name must be at least 2 characters."),
   legalName: z.string().optional(),
   type: z.enum(["CLINICAL", "BRAND", "BOTH", "AMBASSADOR", "PROVIDER"]).default("CLINICAL"),
   specialty: z.string().optional(),
   specialtyTags: z.array(z.string()).optional(),
   phone: z.string().optional(),
-  defaultServiceCommissionPct: z.number().min(0).max(100).optional(),
-  defaultProductCommissionPct: z.number().min(0).max(100).optional(),
+  defaultServiceCommissionPct: z.coerce.number().min(0).max(100).optional(),
+  defaultProductCommissionPct: z.coerce.number().min(0).max(100).optional(),
   status: z.enum(["INVITED", "ACTIVE", "SUSPENDED"]).optional(),
 });
 
@@ -47,7 +48,16 @@ export async function POST(req: Request) {
   const body = await req.json();
   const parsed = createSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid partner payload.", details: parsed.error.flatten() }, { status: 400 });
+    return NextResponse.json(
+      {
+        error: formatAccountCreateError(
+          parsed.error,
+          "Name, email, and display name are required. Temporary password needs 12+ characters with upper/lower case, a number, and a symbol.",
+        ),
+        details: parsed.error.flatten(),
+      },
+      { status: 400 },
+    );
   }
 
   const existing = await prisma.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
@@ -77,7 +87,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ partner: attached.profile, attachedToExistingUser: true }, { status: 201 });
   }
 
-  const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_COST);
+  const passwordCheck = strongPasswordSchema.safeParse(parsed.data.password ?? "");
+  if (!passwordCheck.success) {
+    return NextResponse.json(
+      {
+        error: formatAccountCreateError(passwordCheck.error, PASSWORD_HINT),
+        details: passwordCheck.error.flatten(),
+      },
+      { status: 400 },
+    );
+  }
+
+  const passwordHash = await bcrypt.hash(passwordCheck.data, BCRYPT_COST);
   let partnerCode = generatePartnerCode(parsed.data.displayName);
   while (await prisma.partnerProfile.findUnique({ where: { partnerCode } })) {
     partnerCode = generatePartnerCode(parsed.data.displayName);
