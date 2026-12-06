@@ -18,7 +18,7 @@ function normalizeRecipients(to: string | string[]) {
 }
 
 export async function sendTransactionalEmail(input: SendEmailInput) {
-  const from = process.env.EMAIL_FROM ?? "KIAN Prive <no-reply@kianprive.com>";
+  const from = process.env.EMAIL_FROM ?? process.env.RESEND_FROM_EMAIL ?? "KIAN Prive <no-reply@kianprive.com>";
   const resendKey = process.env.RESEND_API_KEY;
   const recipients = normalizeRecipients(input.to);
 
@@ -27,13 +27,22 @@ export async function sendTransactionalEmail(input: SendEmailInput) {
   }
 
   if (!resendKey) {
-    console.info("Email provider not configured. Logging email metadata only.", {
-      from,
-      toCount: recipients.length,
-      subject: input.subject,
-      attachmentCount: input.attachments?.length ?? 0,
-    });
+    console.error(
+      "[email] RESEND_API_KEY is not configured on KIAN. Order/payment emails are logged only and will not appear in Resend (including the Wellness Tech Resend account).",
+      {
+        from,
+        toCount: recipients.length,
+        subject: input.subject,
+        attachmentCount: input.attachments?.length ?? 0,
+      },
+    );
     return { ok: true, provider: "log" as const };
+  }
+
+  if (/@resend\.dev\b/i.test(from)) {
+    console.error(
+      "[email] EMAIL_FROM / RESEND_FROM_EMAIL uses resend.dev. Verify kianprive.com (or your sending domain) in Resend before expecting customer delivery.",
+    );
   }
 
   const attachments = input.attachments?.map((file) => {
