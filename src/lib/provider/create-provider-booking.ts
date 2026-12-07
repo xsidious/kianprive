@@ -2,7 +2,6 @@ import { prisma } from "@/lib/prisma";
 import { getBookingOptionById } from "@/lib/services/booking-options";
 import { DEFAULT_TIMEZONE } from "@/lib/scheduling/config";
 import { createAcuityAppointment } from "@/lib/acuity/appointments";
-import { AcuityApiError } from "@/lib/acuity/client";
 import { isAcuitySchedulingEnabled } from "@/lib/acuity/config";
 import { resolveBookingDatetime } from "@/lib/acuity/datetime";
 import { computeSlotEnd, isSlotAvailable, parseSlotId } from "@/lib/scheduling/slots";
@@ -23,6 +22,9 @@ export type ProviderBookingInput = {
   notes?: string;
   partnerNotes?: string;
   patientDateOfBirth?: string;
+  /** Defaults to provider_portal; ambassadors use ambassador_portal. */
+  source?: "provider_portal" | "ambassador_portal";
+  auditAction?: string;
 };
 
 export async function createProviderBooking(input: ProviderBookingInput) {
@@ -92,7 +94,9 @@ export async function createProviderBooking(input: ProviderBookingInput) {
         phone: input.phone,
         notes: [
           input.notes,
-          `Booked by provider via /provider`,
+          input.source === "ambassador_portal"
+            ? `Booked by ambassador via /ambassador`
+            : `Booked by provider via /provider`,
           `Services: ${input.serviceIds.join(", ")}`,
           `Location: ${input.preferredLocation}`,
         ]
@@ -101,13 +105,32 @@ export async function createProviderBooking(input: ProviderBookingInput) {
       });
       acuityAppointmentId = acuityAppointment.id;
     } catch (error) {
-      const message =
-        error instanceof AcuityApiError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : "Could not confirm appointment with scheduling system.";
-      return { ok: false as const, status: 502, error: message };
+      // Powerhouse/API plan blocks should not kill clinic bookings — keep local confirmation.
+      console.error("[provider-booking] Acuity create failed; continuing with internal booking:", error);
+      const existingBookings = await prisma.bookingRequest.findMany({
+        where: {
+          scheduledStart: { gte: new Date() },
+          status: { in: ["PENDING", "CONFIRMED"] },
+        },
+        select: { scheduledStart: true },
+      });
+      const bookedStarts = existingBookings
+        .map((booking) => booking.scheduledStart)
+        .filter((value): value is Date => value instanceof Date);
+      if (
+        !isSlotAvailable(
+          input.scheduledSlotId,
+          bookedStarts,
+          primaryService.durationMinutes,
+          timezone,
+        )
+      ) {
+        return {
+          ok: false as const,
+          status: 409,
+          error: "That time slot is no longer available. Please choose another.",
+        };
+      }
     }
   }
 
@@ -142,12 +165,15 @@ export async function createProviderBooking(input: ProviderBookingInput) {
       notes: [
         input.notes?.trim() || null,
         acuityAppointmentId ? `Acuity appointment #${acuityAppointmentId}` : null,
-        "Booked by provider (provider portal).",
+        input.source === "ambassador_portal"
+          ? "Booked by ambassador (ambassador portal)."
+          : "Booked by provider (provider portal).",
       ]
         .filter(Boolean)
         .join("\n\n") || null,
       partnerNotes: input.partnerNotes?.trim() || null,
-      source: "provider_portal",
+      source: input.source ?? "provider_portal",
+      acuityAppointmentId: acuityAppointmentId ?? undefined,
       patientDateOfBirth: input.patientDateOfBirth?.trim() || null,
       serviceIds: input.serviceIds,
       serviceTitles,
@@ -161,16 +187,17 @@ export async function createProviderBooking(input: ProviderBookingInput) {
   const { notifyPartnerNewBooking } = await import("@/lib/partner-notify");
   await notifyPartnerNewBooking(booking.id);
 
+  const source = input.source ?? "provider_portal";
   await writeAuditLog({
     userId: input.authorUserId,
-    action: "provider.booking.create",
+    action: input.auditAction ?? (source === "ambassador_portal" ? "ambassador.booking.create" : "provider.booking.create"),
     entityType: "BookingRequest",
     entityId: booking.id,
     metadata: {
       partnerId: input.partnerId,
       email,
       serviceIds: input.serviceIds,
-      source: "provider_portal",
+      source,
     },
   });
 

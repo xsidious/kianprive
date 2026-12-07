@@ -6,7 +6,6 @@ import { canAccessAdmin } from "@/lib/rbac";
 import { getBookingOptionById, getBookingOptionIds } from "@/lib/services/booking-options";
 import { DEFAULT_TIMEZONE } from "@/lib/scheduling/config";
 import { createAcuityAppointment } from "@/lib/acuity/appointments";
-import { AcuityApiError } from "@/lib/acuity/client";
 import { isAcuitySchedulingEnabled } from "@/lib/acuity/config";
 import { resolveBookingDatetime } from "@/lib/acuity/datetime";
 import { computeSlotEnd, isSlotAvailable, parseSlotId } from "@/lib/scheduling/slots";
@@ -223,14 +222,35 @@ export async function POST(req: Request) {
       });
       acuityAppointmentId = acuityAppointment.id;
     } catch (error) {
-      console.error("[bookings] Acuity appointment create failed:", error);
-      const message =
-        error instanceof AcuityApiError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : "Could not confirm appointment with scheduling system.";
-      return NextResponse.json({ error: message }, { status: 502 });
+      // Acuity Powerhouse/API plan can block creates; fall back to internal confirmation.
+      console.error("[bookings] Acuity appointment create failed; continuing with internal booking:", error);
+      try {
+        const existingBookings = await prisma.bookingRequest.findMany({
+          where: {
+            scheduledStart: { gte: new Date() },
+            status: { in: ["PENDING", "CONFIRMED"] },
+          },
+          select: { scheduledStart: true },
+        });
+        bookedStarts = existingBookings
+          .map((booking) => booking.scheduledStart)
+          .filter((value): value is Date => value instanceof Date);
+      } catch (dbError) {
+        console.error("[bookings] Could not load existing bookings after Acuity failure:", dbError);
+      }
+      if (
+        !isSlotAvailable(
+          parsed.data.scheduledSlotId,
+          bookedStarts,
+          primaryService.durationMinutes,
+          timezone,
+        )
+      ) {
+        return NextResponse.json(
+          { error: "That time slot is no longer available. Please choose another." },
+          { status: 409 },
+        );
+      }
     }
   }
 
@@ -255,11 +275,14 @@ export async function POST(req: Request) {
     const byCode = await prisma.partnerProfile.findUnique({
       where: { partnerCode: parsed.data.partnerCode.toUpperCase() },
     });
-    // Ambassadors attribute shop sales; service bookings attribute to providers/clinical partners only.
+    // Ambassadors, providers, and clinical partners can all attribute via ?partner= / QR.
     if (
       byCode &&
       byCode.status === "ACTIVE" &&
-      (byCode.type === "PROVIDER" || byCode.type === "CLINICAL" || byCode.type === "BOTH")
+      (byCode.type === "PROVIDER" ||
+        byCode.type === "CLINICAL" ||
+        byCode.type === "BOTH" ||
+        byCode.type === "AMBASSADOR")
     ) {
       partnerId = byCode.id;
     }
@@ -322,6 +345,7 @@ export async function POST(req: Request) {
         ]
           .filter(Boolean)
           .join("\n\n") || null,
+        acuityAppointmentId: acuityAppointmentId ?? undefined,
         patientDateOfBirth: parsed.data.patientDateOfBirth?.trim() || null,
         medicalReviewPaidAt: medicalReviewCharge ? new Date() : null,
         medicalReviewTransId: medicalReviewCharge?.transId ?? null,

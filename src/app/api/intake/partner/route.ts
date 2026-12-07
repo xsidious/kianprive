@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sendTransactionalEmail } from "@/lib/email";
+import { buildPartnerIntakePatientConfirmation } from "@/lib/email-templates";
 import { generateIntakeTrackingToken, intakeTrackUrl } from "@/lib/intake/tracking";
 import {
   authorizePartnerIntake,
@@ -140,6 +141,20 @@ export async function POST(req: Request) {
       text: `${report.text}\n\nInternal submission id: ${submission.id}\nTrack: ${trackUrl}`,
       html: report.html,
       replyTo: contact.email,
+    });
+
+    const patientCopy = buildPartnerIntakePatientConfirmation({
+      siteLabel: SITE_LABELS[data.site] || data.site,
+      fullName: contact.fullName,
+      referenceCode,
+      trackUrl,
+      type: data.type,
+    });
+    await sendTransactionalEmail({
+      to: contact.email,
+      subject: patientCopy.subject,
+      text: patientCopy.text,
+      html: patientCopy.html,
     });
   } catch (emailError) {
     console.error("[intake/partner] Notification email failed:", emailError);

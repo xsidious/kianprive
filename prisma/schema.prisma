@@ -73,8 +73,10 @@ model BookingRequest {
   timezone          String?       @default("America/New_York")
   notes             String?
   partnerNotes      String?
-  /** Origin of the booking: "patient" (public) or "provider_portal". */
+  /** Origin of the booking: "patient" (public), "provider_portal", or "ambassador_portal". */
   source            String?       @default("patient")
+  /** Acuity Scheduling appointment id when live scheduling is enabled. */
+  acuityAppointmentId Int?
   patientDateOfBirth String?
   labPrescriptionSentAt DateTime?
   medicalReviewPaidAt DateTime?

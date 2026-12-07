@@ -13,6 +13,10 @@ import { forwardPaidOrderToWellnessTech } from "@/lib/commerce/forward-distribut
 import { formatChargeDate, intervalLabel } from "@/lib/commerce/therapy-billing";
 import { notifyPartnerTherapyPaid } from "@/lib/intake/partner-status-sync";
 import { intakeTrackUrl, publicAppBaseUrl } from "@/lib/intake/tracking";
+import {
+  shippingAddressIsComplete,
+  shippingFromBillTo,
+} from "@/lib/commerce/shipping-address";
 
 type OpaqueData = { dataDescriptor: string; dataValue: string };
 
@@ -76,6 +80,11 @@ export async function processOrderCardPayment(input: {
     testCardNumber: input.testCardNumber,
   });
 
+  const shipFromCard =
+    !shippingAddressIsComplete(order.shippingAddress as Record<string, unknown> | null) && input.billTo
+      ? shippingFromBillTo(input.billTo)
+      : null;
+
   const updated = await prisma.$transaction(async (tx) => {
     if (order.therapyProposal) {
       const proposal = await tx.intakeTherapyProposal.findUnique({
@@ -133,6 +142,7 @@ export async function processOrderCardPayment(input: {
             userId: order.userId ?? order.intakeSubmission?.userId ?? input.payerUserId ?? undefined,
             email: order.email ?? order.intakeSubmission?.email ?? input.payerEmail ?? undefined,
             phone: order.phone ?? order.intakeSubmission?.phone ?? undefined,
+            ...(shipFromCard ? { shippingAddress: shipFromCard } : {}),
           },
         });
       } else {
@@ -144,6 +154,7 @@ export async function processOrderCardPayment(input: {
             fulfillmentStatus: "PROCESSING",
             authorizeNetTransId: charge.transId,
             userId: order.userId ?? order.intakeSubmission?.userId ?? input.payerUserId ?? undefined,
+            ...(shipFromCard ? { shippingAddress: shipFromCard } : {}),
           },
         });
       }
@@ -162,6 +173,7 @@ export async function processOrderCardPayment(input: {
           authorizeNetTransId: charge.transId,
           userId: order.userId ?? order.intakeSubmission?.userId ?? input.payerUserId ?? undefined,
           email: order.email ?? input.payerEmail ?? undefined,
+          ...(shipFromCard ? { shippingAddress: shipFromCard } : {}),
         },
       });
     }

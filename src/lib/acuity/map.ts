@@ -31,6 +31,7 @@ const DEFAULT_ACUITY_APPOINTMENT_TYPES: Record<string, number> = {
   "lab-panel-cardio": 74887377,
   "physician-visit": 74887377,
   "beauty-hair-nails": 78612009, // Aesthetics
+  "hair-restoration": 78612009, // Aesthetics (hair)
   "inbody-scan": 74887377,
   "power-plate": 74887377,
   "microneedling-with-exosomes": 86507329, // Deluxe Micro-Needling
@@ -61,6 +62,7 @@ const DEFAULT_ACUITY_CALENDARS: Record<string, number> = {
   "lab-panel-cardio": ACUITY_CALENDAR.TOTAL_BODY,
   "physician-visit": ACUITY_CALENDAR.TOTAL_BODY,
   "beauty-hair-nails": ACUITY_CALENDAR.SPA,
+  "hair-restoration": ACUITY_CALENDAR.SPA,
   "inbody-scan": ACUITY_CALENDAR.TOTAL_BODY,
   "power-plate": ACUITY_CALENDAR.TOTAL_BODY,
   "microneedling-with-exosomes": ACUITY_CALENDAR.ADAPT,

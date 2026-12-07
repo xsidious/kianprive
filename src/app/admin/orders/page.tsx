@@ -18,6 +18,7 @@ import {
   statusTone,
 } from "@/components/admin/ui";
 import { orderIncludesPeptides } from "@/lib/commerce/peptide-orders";
+import { US_STATES } from "@/lib/commerce/billing-address";
 
 type OrderItem = {
   id: string;
@@ -224,29 +225,80 @@ export default function AdminOrdersPage() {
     [selectedId],
   );
 
-  async function saveOrder(order: Order) {
-    const response = await fetch(`/api/admin/commerce/orders/${order.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        status: order.status,
-        paymentStatus: order.paymentStatus,
-        fulfillmentStatus: order.fulfillmentStatus,
-        email: order.email,
-      }),
-    });
-    if (!response.ok) {
-      setStatus("Failed to update order.");
-      return;
-    }
-    setStatus(
-      order.fulfillmentStatus === "FULFILLED" || order.status === "FULFILLED"
-        ? `Order ${order.orderNumber} marked fulfilled.`
-        : "Order updated.",
+  async function saveOrder(
+    order: Order,
+    opts?: { retryDistribution?: boolean; keepOpen?: boolean; requireShipping?: boolean },
+  ) {
+    const ship = order.shippingAddress || {};
+    const shippingAddress = {
+      line1: ship.line1 || ship.address || "",
+      line2: ship.line2 || "",
+      city: ship.city || "",
+      state: ship.state || "",
+      postal: ship.postal || ship.zip || ship.zipCode || "",
+      firstName: ship.firstName || "",
+      lastName: ship.lastName || "",
+      name: ship.name || "",
+    };
+    const hasShippingInput = Boolean(
+      shippingAddress.line1 || shippingAddress.city || shippingAddress.state || shippingAddress.postal,
     );
-    await loadOrders();
-    // Close detail modal after a successful status save (e.g. marked fulfilled)
-    setSelectedId(null);
+    const includeShipping = opts?.requireShipping === true || opts?.retryDistribution === true || hasShippingInput;
+
+    if (opts?.retryDistribution) setRetryingId(order.id);
+    try {
+      const response = await fetch(`/api/admin/commerce/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: order.status,
+          paymentStatus: order.paymentStatus,
+          fulfillmentStatus: order.fulfillmentStatus,
+          email: order.email,
+          ...(includeShipping ? { shippingAddress } : {}),
+          retryDistribution: opts?.retryDistribution === true,
+        }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        order?: Order;
+      };
+      if (!response.ok) {
+        setStatus(payload.error || "Failed to update order.");
+        return;
+      }
+      if (payload.order) {
+        setOrders((prev) => prev.map((row) => (row.id === order.id ? { ...row, ...payload.order } : row)));
+      }
+      setStatus(
+        opts?.retryDistribution
+          ? `Order ${order.orderNumber}: address saved — pharmacy send retried.`
+          : order.fulfillmentStatus === "FULFILLED" || order.status === "FULFILLED"
+            ? `Order ${order.orderNumber} marked fulfilled.`
+            : "Order updated.",
+      );
+      await loadOrders();
+      if (!opts?.keepOpen) setSelectedId(null);
+    } finally {
+      if (opts?.retryDistribution) setRetryingId(null);
+    }
+  }
+
+  function patchSelectedShipping(patch: Record<string, string>) {
+    if (!selectedId) return;
+    setOrders((prev) =>
+      prev.map((row) =>
+        row.id === selectedId
+          ? {
+              ...row,
+              shippingAddress: {
+                ...(row.shippingAddress || {}),
+                ...patch,
+              },
+            }
+          : row,
+      ),
+    );
   }
 
   function isPaidOrder(order: Order) {
@@ -707,13 +759,82 @@ export default function AdminOrdersPage() {
               <h3 className="font-serif text-lg text-[#1f1a15]">Customer</h3>
               <p className="mt-2 text-sm text-[#2b2218]">{selected.email ?? "—"}</p>
               <p className="text-sm text-[#6f6251]">{selected.phone ?? "No phone"}</p>
-              {selected.shippingAddress ? (
-                <p className="mt-2 text-sm text-[#6f6251]">
-                  {[selected.shippingAddress.line1, selected.shippingAddress.city, selected.shippingAddress.state, selected.shippingAddress.postal]
-                    .filter(Boolean)
-                    .join(", ")}
-                </p>
-              ) : null}
+              <div className="mt-4 space-y-2">
+                <p className="text-[10px] uppercase tracking-[0.14em] text-[#8f6f3e]">Shipping address</p>
+                <input
+                  className={`${adminInput} w-full`}
+                  placeholder="Street address *"
+                  value={selected.shippingAddress?.line1 || selected.shippingAddress?.address || ""}
+                  onChange={(e) => patchSelectedShipping({ line1: e.target.value, address: e.target.value })}
+                />
+                <input
+                  className={`${adminInput} w-full`}
+                  placeholder="Apt / suite"
+                  value={selected.shippingAddress?.line2 || ""}
+                  onChange={(e) => patchSelectedShipping({ line2: e.target.value })}
+                />
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    className={`${adminInput} w-full`}
+                    placeholder="City *"
+                    value={selected.shippingAddress?.city || ""}
+                    onChange={(e) => patchSelectedShipping({ city: e.target.value })}
+                  />
+                  <select
+                    className={`${adminSelect} w-full`}
+                    value={(selected.shippingAddress?.state || "").toUpperCase()}
+                    onChange={(e) => patchSelectedShipping({ state: e.target.value })}
+                  >
+                    <option value="">State *</option>
+                    {US_STATES.map((code) => (
+                      <option key={code} value={code}>
+                        {code}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className={`${adminInput} w-full`}
+                    placeholder="ZIP *"
+                    value={
+                      selected.shippingAddress?.postal ||
+                      selected.shippingAddress?.zip ||
+                      selected.shippingAddress?.zipCode ||
+                      ""
+                    }
+                    onChange={(e) =>
+                      patchSelectedShipping({ postal: e.target.value, zip: e.target.value, zipCode: e.target.value })
+                    }
+                  />
+                </div>
+                {selected.distributionSyncError ? (
+                  <p className="text-xs text-[#9a3412]">{selected.distributionSyncError}</p>
+                ) : null}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    className={adminBtnSoft}
+                    onClick={() => void saveOrder(selected, { keepOpen: true, requireShipping: true })}
+                  >
+                    Save address
+                  </button>
+                  {selected.paymentStatus === "PAID" ? (
+                    <button
+                      type="button"
+                      className={adminBtnPrimary}
+                      disabled={retryingId === selected.id}
+                      onClick={() =>
+                        void saveOrder(selected, {
+                          retryDistribution: true,
+                          keepOpen: true,
+                          requireShipping: true,
+                        })
+                      }
+                    >
+                      {retryingId === selected.id ? "Sending…" : "Save address & retry pharmacy"}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             </section>
 
             {selected.partner || selected.intakeSubmission || selected.therapyProposal ? (

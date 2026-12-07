@@ -6,6 +6,25 @@ import { getBookingOptionIds } from "@/lib/services/booking-options";
 import { createProviderBooking } from "@/lib/provider/create-provider-booking";
 import { providerCanAccessPatient } from "@/lib/provider/patient-access";
 
+export async function GET(req: Request) {
+  const access = await requirePartnerProfile("practitioner");
+  if (!access.ok) return access.response;
+
+  const { searchParams } = new URL(req.url);
+  const status = searchParams.get("status") ?? undefined;
+
+  const bookings = await prisma.bookingRequest.findMany({
+    where: {
+      partnerId: access.partner.id,
+      status: status ? (status as "PENDING" | "CONFIRMED" | "COMPLETED" | "CANCELED") : undefined,
+    },
+    orderBy: [{ scheduledStart: "asc" }, { createdAt: "desc" }],
+    take: 200,
+  });
+
+  return NextResponse.json({ bookings, partner: access.partner });
+}
+
 const schema = z.object({
   fullName: z.string().min(2),
   email: z.string().email(),

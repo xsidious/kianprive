@@ -185,7 +185,7 @@ export async function POST(request: Request) {
       paymentTokenExpiresAt: invoice.paymentTokenExpiresAt,
       total: Number(invoice.total),
       totalCents: Math.round(Number(invoice.total) * 100),
-      emailSent: data.send !== false,
+      emailSent: data.send === false ? false : Boolean(invoice.emailSent),
       site: data.site,
     });
   } catch (error) {

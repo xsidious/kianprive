@@ -7,6 +7,9 @@ import { stripe } from "@/lib/stripe";
 import { createProductCommissionsForOrder } from "@/lib/commissions";
 import { settleVendorCostsAfterPayment } from "@/lib/commerce/vendor-payables";
 import { forwardPaidOrderToWellnessTech } from "@/lib/commerce/forward-distribution-order";
+import { sendTransactionalEmail, sendWelcomeEmail } from "@/lib/email";
+import { buildPaymentConfirmationEmail } from "@/lib/email-templates";
+import { publicAppBaseUrl } from "@/lib/intake/tracking";
 
 export async function POST(req: Request) {
   if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) {
@@ -36,7 +39,7 @@ export async function POST(req: Request) {
     const session = event.data.object as Stripe.Checkout.Session;
 
     if (session.metadata?.checkoutType === "product_order" && session.metadata.orderId) {
-      await prisma.order.update({
+      const paidOrder = await prisma.order.update({
         where: { id: session.metadata.orderId },
         data: {
           status: "PAID",
@@ -51,6 +54,27 @@ export async function POST(req: Request) {
       await forwardPaidOrderToWellnessTech(session.metadata.orderId).catch((error) => {
         console.error("[stripe] wellness tech forward failed", session.metadata?.orderId, error);
       });
+
+      const customerEmail = (paidOrder.email || session.customer_details?.email || session.customer_email || "")
+        .trim()
+        .toLowerCase();
+      if (customerEmail.includes("@")) {
+        try {
+          const content = buildPaymentConfirmationEmail({
+            orderNumber: paidOrder.orderNumber,
+            total: Number(paidOrder.total),
+            ordersUrl: `${publicAppBaseUrl()}/dashboard/orders`,
+          });
+          await sendTransactionalEmail({
+            to: customerEmail,
+            subject: content.subject,
+            text: content.text,
+            html: content.html,
+          });
+        } catch (error) {
+          console.error("[stripe] patient payment email failed", session.metadata.orderId, error);
+        }
+      }
     }
 
     const userId = session.metadata?.userId;
@@ -74,10 +98,16 @@ export async function POST(req: Request) {
           currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
         },
       });
-      await prisma.user.update({
+      const user = await prisma.user.update({
         where: { id: userId },
         data: { role: "MEMBER" },
+        select: { email: true },
       });
+      if (user.email) {
+        await sendWelcomeEmail(user.email).catch((error) => {
+          console.error("[stripe] welcome email failed", userId, error);
+        });
+      }
     }
   }
 

@@ -5,6 +5,8 @@ import { chargeAuthorizeNetCard, isTherapyPaymentTestMode } from "@/lib/authoriz
 import { createProductCommissionsForOrder } from "@/lib/commissions";
 import { forwardPaidOrderToWellnessTech } from "@/lib/commerce/forward-distribution-order";
 import { sendTransactionalEmail } from "@/lib/email";
+import { buildPaymentConfirmationEmail } from "@/lib/email-templates";
+import { publicAppBaseUrl } from "@/lib/intake/tracking";
 
 const paySchema = z.object({
   opaqueData: z.object({
@@ -124,6 +126,25 @@ export async function POST(req: Request, { params }: Params) {
     await createProductCommissionsForOrder(order.id);
     await forwardPaidOrderToWellnessTech(order.id);
 
+    const customerEmail = (order.email ?? parsed.data.email ?? "").trim().toLowerCase();
+    if (customerEmail.includes("@")) {
+      try {
+        const content = buildPaymentConfirmationEmail({
+          orderNumber: order.orderNumber,
+          total: Number(order.total),
+          ordersUrl: `${publicAppBaseUrl()}/dashboard/orders`,
+        });
+        await sendTransactionalEmail({
+          to: customerEmail,
+          subject: `${testMode ? "[TEST] " : ""}${content.subject}`,
+          text: content.text,
+          html: content.html,
+        });
+      } catch (err) {
+        console.error("[shop-pay] patient email failed:", err);
+      }
+    }
+
     const adminTo = process.env.BOOKING_REPORT_EMAIL || process.env.PEPTIDE_INTAKE_REPORT_EMAIL;
     if (adminTo) {
       const itemLines = order.items
@@ -137,7 +158,7 @@ export async function POST(req: Request, { params }: Params) {
             `Order ${order.orderNumber} paid via Authorize.net.`,
             `Payment ID: ${charge.transId}`,
             `Amount: $${Number(order.total).toFixed(2)}`,
-            `Customer: ${order.email ?? parsed.data.email ?? "—"}`,
+            `Customer: ${customerEmail || "—"}`,
             "",
             "Items:",
             itemLines,

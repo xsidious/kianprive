@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createOrderFromCart, recalculateCartTotals } from "@/lib/commerce/service";
 import { readPartnerReferralFromRequest } from "@/lib/partner-referral";
+import { validateShippingAddress } from "@/lib/commerce/shipping-address";
 
 const checkoutSchema = z.object({
   cartId: z.string().min(1),
   email: z.string().email(),
   phone: z.string().optional(),
-  shippingAddress: z.record(z.string(), z.unknown()).optional(),
+  shippingAddress: z.record(z.string(), z.unknown()),
   billingAddress: z.record(z.string(), z.unknown()).optional(),
   partnerCode: z.string().optional(),
 });
@@ -19,6 +20,27 @@ export async function POST(req: Request) {
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid checkout payload." }, { status: 400 });
   }
+
+  const ship = validateShippingAddress(parsed.data.shippingAddress);
+  if (!ship.ok) {
+    return NextResponse.json({ error: ship.error }, { status: 400 });
+  }
+
+  const billRaw = parsed.data.billingAddress ?? parsed.data.shippingAddress;
+  const bill = validateShippingAddress(billRaw);
+  const billingAddress = bill.ok
+    ? {
+        firstName: bill.value.firstName,
+        lastName: bill.value.lastName,
+        name: bill.value.name,
+        line1: bill.value.line1,
+        line2: bill.value.line2,
+        city: bill.value.city,
+        state: bill.value.state,
+        postal: bill.value.postal,
+        country: bill.value.country ?? "US",
+      }
+    : ship.value;
 
   try {
     const { prisma } = await import("@/lib/prisma");
@@ -37,8 +59,8 @@ export async function POST(req: Request) {
     const order = await createOrderFromCart(parsed.data.cartId, {
       email: parsed.data.email,
       phone: parsed.data.phone,
-      shippingAddress: parsed.data.shippingAddress,
-      billingAddress: parsed.data.billingAddress,
+      shippingAddress: ship.value,
+      billingAddress,
       shippingTotal,
       partnerCode,
     });
