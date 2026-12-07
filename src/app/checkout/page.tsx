@@ -11,6 +11,8 @@ import { useCanViewServicePrices } from "@/hooks/use-can-view-service-prices";
 import { MEMBER_PRICING_LABEL } from "@/lib/member-pricing-access";
 import { MemberPriceNotice } from "@/components/pricing/MemberPriceNotice";
 import { readPartnerReferralClient } from "@/lib/partner-referral";
+import { US_STATES } from "@/lib/commerce/billing-address";
+import { validateShippingAddress } from "@/lib/commerce/shipping-address";
 
 function CheckoutForm() {
   const router = useRouter();
@@ -24,6 +26,7 @@ function CheckoutForm() {
   const [lastName, setLastName] = useState("");
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
+  const [state, setState] = useState("");
   const [zipCode, setZipCode] = useState("");
   const [resultMessage, setResultMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -44,6 +47,22 @@ function CheckoutForm() {
       setResultMessage("Email is required for checkout.");
       return null;
     }
+    if (!firstName.trim() || !lastName.trim()) {
+      setResultMessage("First and last name are required for shipping.");
+      return null;
+    }
+    const shipCheck = validateShippingAddress({
+      firstName,
+      lastName,
+      line1: address,
+      city,
+      state,
+      postal: zipCode,
+    });
+    if (!shipCheck.ok) {
+      setResultMessage(shipCheck.error);
+      return null;
+    }
 
     const cartId = window.localStorage.getItem("kianprive_cart_id");
     if (!cartId) {
@@ -61,8 +80,8 @@ function CheckoutForm() {
           cartId,
           email,
           phone,
-          shippingAddress: { firstName, lastName, address, city, zipCode },
-          billingAddress: { firstName, lastName, address, city, zipCode },
+          shippingAddress: shipCheck.value,
+          billingAddress: shipCheck.value,
           partnerCode: readPartnerReferralClient() ?? undefined,
         }),
       });
@@ -146,35 +165,54 @@ function CheckoutForm() {
                 value={firstName}
                 onChange={(e) => setFirstName(e.target.value)}
                 className="rounded-sm border border-[#b78d4b35] bg-[#fffaf4] p-3"
-                placeholder="First name"
+                placeholder="First name *"
+                required
                 disabled={Boolean(pendingOrder)}
               />
               <input
                 value={lastName}
                 onChange={(e) => setLastName(e.target.value)}
                 className="rounded-sm border border-[#b78d4b35] bg-[#fffaf4] p-3"
-                placeholder="Last name"
+                placeholder="Last name *"
+                required
                 disabled={Boolean(pendingOrder)}
               />
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 className="rounded-sm border border-[#b78d4b35] bg-[#fffaf4] p-3 md:col-span-2"
-                placeholder="Address"
+                placeholder="Street address *"
+                required
                 disabled={Boolean(pendingOrder)}
               />
               <input
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 className="rounded-sm border border-[#b78d4b35] bg-[#fffaf4] p-3"
-                placeholder="City"
+                placeholder="City *"
+                required
                 disabled={Boolean(pendingOrder)}
               />
+              <select
+                value={state}
+                onChange={(e) => setState(e.target.value)}
+                className="rounded-sm border border-[#b78d4b35] bg-[#fffaf4] p-3"
+                required
+                disabled={Boolean(pendingOrder)}
+              >
+                <option value="">State *</option>
+                {US_STATES.map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </select>
               <input
                 value={zipCode}
                 onChange={(e) => setZipCode(e.target.value)}
                 className="rounded-sm border border-[#b78d4b35] bg-[#fffaf4] p-3"
-                placeholder="ZIP Code"
+                placeholder="ZIP code *"
+                required
                 disabled={Boolean(pendingOrder)}
               />
             </form>
@@ -217,8 +255,11 @@ function CheckoutForm() {
                         email,
                         cartId: pendingOrder.cartId,
                         billTo: {
-                          firstName,
-                          lastName,
+                          firstName: billTo.firstName || firstName,
+                          lastName: billTo.lastName || lastName,
+                          address: billTo.address || address,
+                          city: billTo.city || city,
+                          state: billTo.state || state,
                           zip: billTo.zip || zipCode,
                         },
                         testCardNumber,

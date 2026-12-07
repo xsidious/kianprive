@@ -2,6 +2,9 @@ import type { FulfillmentStatus, OrderStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { buildTrackingUrl } from "@/lib/commerce/tracking-url";
 import { notifyPartnerOrderUpdated } from "@/lib/intake/partner-status-sync";
+import { sendTransactionalEmail } from "@/lib/email";
+import { buildShippingUpdateEmail } from "@/lib/email-templates";
+import { publicAppBaseUrl } from "@/lib/intake/tracking";
 
 export type DistributionStatusInput = {
   /** KIAN order number or distributionOrderId or eventideOrderId */
@@ -146,6 +149,38 @@ export async function applyDistributionFulfillmentUpdate(input: DistributionStat
         trackingUrl: trackingUrl || order.fulfillments[0]?.trackingUrl || null,
       },
     });
+  }
+
+  const previousTracking = order.fulfillments[0]?.trackingNumber?.trim() || null;
+  const nextTracking = trackingNumber || previousTracking;
+  const trackingNewlySet = Boolean(trackingNumber && trackingNumber !== previousTracking);
+  if (trackingNewlySet && nextTracking && order.email) {
+    try {
+      const shipTo = order.shippingAddress as
+        | { firstName?: string; lastName?: string; name?: string }
+        | null
+        | undefined;
+      const fullName =
+        [shipTo?.firstName, shipTo?.lastName].filter(Boolean).join(" ").trim() ||
+        shipTo?.name ||
+        null;
+      const content = buildShippingUpdateEmail({
+        orderNumber: order.orderNumber,
+        fullName,
+        carrier: carrier || order.fulfillments[0]?.carrier,
+        trackingNumber: nextTracking,
+        trackingUrl: trackingUrl || order.fulfillments[0]?.trackingUrl,
+        ordersUrl: `${publicAppBaseUrl()}/dashboard/orders`,
+      });
+      await sendTransactionalEmail({
+        to: order.email,
+        subject: content.subject,
+        text: content.text,
+        html: content.html,
+      });
+    } catch (error) {
+      console.error("[fulfillment] shipping email failed", order.orderNumber, error);
+    }
   }
 
   return {

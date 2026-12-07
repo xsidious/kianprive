@@ -43,7 +43,7 @@ function BookingsInner() {
 
   async function load() {
     const qs = filter ? `?status=${filter}` : "";
-    const res = await fetch(`/api/partner/bookings${qs}`);
+    const res = await fetch(`/api/provider/bookings${qs}`);
     if (res.ok) {
       const payload = (await res.json()) as { bookings: Booking[] };
       setBookings(payload.bookings);

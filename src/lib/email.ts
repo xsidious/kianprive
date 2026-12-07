@@ -36,7 +36,8 @@ export async function sendTransactionalEmail(input: SendEmailInput) {
         attachmentCount: input.attachments?.length ?? 0,
       },
     );
-    return { ok: true, provider: "log" as const };
+    // Not a real delivery — callers must treat provider "log" as emailSent: false.
+    return { ok: false, provider: "log" as const };
   }
 
   if (/@resend\.dev\b/i.test(from)) {
@@ -80,6 +81,10 @@ export async function sendTransactionalEmail(input: SendEmailInput) {
   }
 
   return { ok: true, provider: "resend" as const };
+}
+
+export function emailWasDelivered(result: { ok: boolean; provider: "resend" | "log" } | null | undefined) {
+  return Boolean(result && result.ok && result.provider === "resend");
 }
 
 export async function sendWelcomeEmail(email: string) {

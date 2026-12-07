@@ -9,6 +9,7 @@ import { PortalNavList } from "@/components/portal/PortalNav";
 
 const links = [
   { href: "/ambassador", label: "Overview" },
+  { href: "/ambassador/bookings", label: "Bookings" },
   { href: "/ambassador/links", label: "Links & QR" },
   { href: "/ambassador/sales", label: "Sales" },
   { href: "/ambassador/earnings", label: "Earnings" },

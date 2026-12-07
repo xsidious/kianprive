@@ -1,6 +1,6 @@
 import { Prisma, Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { sendTransactionalEmail } from "@/lib/email";
+import { emailWasDelivered, sendTransactionalEmail } from "@/lib/email";
 import { buildInvoiceEmail } from "@/lib/email-templates";
 import { issueOrderPaymentToken, orderPaymentUrl } from "@/lib/commerce/payment-link";
 import { forwardPaidOrderToWellnessTech } from "@/lib/commerce/forward-distribution-order";
@@ -302,13 +302,15 @@ export async function createPatientInvoice(input: {
       ...order,
       paymentUrl: null as string | null,
       paymentTokenExpiresAt: null as Date | null,
+      emailSent: false,
       distribution,
     };
   }
 
   const issued = await issueOrderPaymentToken(order.id);
+  let emailSent = false;
   if (input.send !== false) {
-    await sendInvoiceEmail({
+    const sent = await sendInvoiceEmail({
       to: email,
       fullName,
       orderNumber: order.orderNumber,
@@ -316,9 +318,15 @@ export async function createPatientInvoice(input: {
       paymentUrl: issued.paymentUrl,
       notes: input.notes,
     });
+    emailSent = emailWasDelivered(sent);
   }
 
-  return { ...order, paymentUrl: issued.paymentUrl, paymentTokenExpiresAt: issued.paymentTokenExpiresAt };
+  return {
+    ...order,
+    paymentUrl: issued.paymentUrl,
+    paymentTokenExpiresAt: issued.paymentTokenExpiresAt,
+    emailSent,
+  };
 }
 
 export async function sendInvoiceEmail(input: {
@@ -334,7 +342,7 @@ export async function sendInvoiceEmail(input: {
   lineItems?: Array<{ title: string; quantity: number; lineTotal: number }>;
 }) {
   const content = buildInvoiceEmail(input);
-  await sendTransactionalEmail({
+  return sendTransactionalEmail({
     to: input.to,
     subject: content.subject,
     text: content.text,

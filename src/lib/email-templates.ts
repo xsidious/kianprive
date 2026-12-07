@@ -429,6 +429,87 @@ export function buildPaymentConfirmationEmail(input: {
   };
 }
 
+export function buildShippingUpdateEmail(input: {
+  orderNumber: string;
+  fullName?: string | null;
+  carrier?: string | null;
+  trackingNumber: string;
+  trackingUrl?: string | null;
+  ordersUrl?: string | null;
+}) {
+  const greeting = input.fullName?.trim() ? `Hi ${input.fullName.trim()},` : "Hi,";
+  const trackHref = input.trackingUrl?.trim() || null;
+  const ordersHref = input.ordersUrl?.trim() || `${brandSiteUrl()}/dashboard/orders`;
+  const carrier = input.carrier?.trim() || "Carrier";
+  const bodyHtml = [
+    `<p style="margin:0 0 16px;">${escapeHtml(greeting)}</p>`,
+    `<p style="margin:0 0 16px;">Your order <strong>${escapeHtml(input.orderNumber)}</strong> is on the way.</p>`,
+    emailDetailCard([
+      { label: "Carrier", value: carrier },
+      { label: "Tracking", value: input.trackingNumber, highlight: true },
+    ]),
+  ].join("");
+
+  return {
+    subject: `Shipped — ${input.orderNumber}`,
+    text: [
+      greeting,
+      `Your order ${input.orderNumber} has shipped.`,
+      `Carrier: ${carrier}`,
+      `Tracking: ${input.trackingNumber}`,
+      trackHref ? `Track: ${trackHref}` : "",
+      `Orders: ${ordersHref}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    html: emailLayout({
+      preheader: `Tracking available for ${input.orderNumber}`,
+      title: "Your order shipped",
+      bodyHtml,
+      buttons: [
+        ...(trackHref ? [{ href: trackHref, label: "Track package" } as EmailButton] : []),
+        { href: ordersHref, label: "View order", variant: trackHref ? "secondary" : "primary" },
+      ],
+    }),
+  };
+}
+
+export function buildPartnerIntakePatientConfirmation(input: {
+  siteLabel: string;
+  fullName?: string | null;
+  referenceCode: string;
+  trackUrl: string;
+  type?: string | null;
+}) {
+  const greeting = input.fullName?.trim() ? `Hi ${input.fullName.trim()},` : "Hi,";
+  const typeLabel = input.type?.trim() || "intake";
+  const bodyHtml = [
+    `<p style="margin:0 0 16px;">${escapeHtml(greeting)}</p>`,
+    `<p style="margin:0 0 16px;">We received your ${escapeHtml(typeLabel)} submission for <strong>${escapeHtml(input.siteLabel)}</strong> (via KIAN Privé).</p>`,
+    emailDetailCard([
+      { label: "Reference", value: input.referenceCode, highlight: true },
+      { label: "Clinic", value: input.siteLabel },
+    ]),
+    `<p style="margin:16px 0 0;font-size:14px;color:${BRAND.muted};">Our care team will follow up. You can check status anytime with your reference code.</p>`,
+  ].join("");
+
+  return {
+    subject: `We received your ${typeLabel} — ${input.referenceCode}`,
+    text: [
+      greeting,
+      `We received your ${typeLabel} for ${input.siteLabel}.`,
+      `Reference: ${input.referenceCode}`,
+      `Track: ${input.trackUrl}`,
+    ].join("\n"),
+    html: emailLayout({
+      preheader: `Submission received — ${input.referenceCode}`,
+      title: "Submission received",
+      bodyHtml,
+      buttons: [{ href: input.trackUrl, label: "Track status" }],
+    }),
+  };
+}
+
 export function buildPasswordResetEmail(input: { setupUrl: string }) {
   const bodyHtml = [
     `<p style="margin:0 0 12px;">We received a request to reset your KIAN Privé password.</p>`,

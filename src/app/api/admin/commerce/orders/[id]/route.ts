@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { FulfillmentStatus, OrderStatus, PaymentStatus } from "@prisma/client";
+import { FulfillmentStatus, OrderStatus, PaymentStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAdminAccess } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/ops/audit";
 import { orderStatusFromFulfillment } from "@/lib/orders/sync-status";
 import { forwardPaidOrderToWellnessTech } from "@/lib/commerce/forward-distribution-order";
+import { validateShippingAddress } from "@/lib/commerce/shipping-address";
 
 type Params = {
   params: Promise<{ id: string }>;
@@ -28,6 +29,17 @@ export async function PATCH(req: Request, { params }: Params) {
     nextStatus = orderStatusFromFulfillment(nextFulfillment, nextStatus);
   }
 
+  let shippingAddress: Prisma.InputJsonValue | undefined;
+  let shippingUpdated = false;
+  if (body.shippingAddress !== undefined) {
+    const ship = validateShippingAddress(body.shippingAddress);
+    if (!ship.ok) {
+      return NextResponse.json({ error: ship.error }, { status: 400 });
+    }
+    shippingAddress = ship.value as Prisma.InputJsonValue;
+    shippingUpdated = true;
+  }
+
   const order = await prisma.order.update({
     where: { id },
     data: {
@@ -35,6 +47,13 @@ export async function PATCH(req: Request, { params }: Params) {
       paymentStatus: body.paymentStatus as PaymentStatus | undefined,
       fulfillmentStatus: nextFulfillment,
       email: body.email !== undefined ? String(body.email) : undefined,
+      ...(shippingAddress !== undefined
+        ? {
+            shippingAddress,
+            // Clear stale pharmacy error so retry can run cleanly after an address fix.
+            ...(shippingUpdated ? { distributionSyncError: null } : {}),
+          }
+        : {}),
     },
   });
 
@@ -43,14 +62,21 @@ export async function PATCH(req: Request, { params }: Params) {
     action: "commerce.order.update",
     entityType: "Order",
     entityId: id,
-    metadata: { orderNumber: order.orderNumber, status: order.status },
+    metadata: {
+      orderNumber: order.orderNumber,
+      status: order.status,
+      shippingUpdated,
+    },
   });
 
-  if (order.paymentStatus === "PAID") {
-    await forwardPaidOrderToWellnessTech(order.id);
+  const shouldForward =
+    order.paymentStatus === "PAID" && (Boolean(body.retryDistribution) || shippingUpdated);
+  if (shouldForward) {
+    await forwardPaidOrderToWellnessTech(order.id, { force: Boolean(body.retryDistribution) || shippingUpdated });
   }
 
-  return NextResponse.json({ order });
+  const refreshed = await prisma.order.findUnique({ where: { id } });
+  return NextResponse.json({ order: refreshed ?? order });
 }
 
 export async function DELETE(_: Request, { params }: Params) {

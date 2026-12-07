@@ -7,6 +7,9 @@ import { createServiceCommissionForBooking, markServiceCommissionEligible } from
 import { notifyBookingCompleted } from "@/lib/booking-aftercare-notify";
 import { bookingIncludesLabWork } from "@/lib/bookings/lab-services";
 import { sendLabPrescriptionEmails } from "@/lib/bookings/lab-prescription-notify";
+import { syncAcuityCancel, syncAcuityReschedule } from "@/lib/acuity/sync-booking";
+import { computeSlotEnd } from "@/lib/scheduling/slots";
+import { getBookingOptionById } from "@/lib/services/booking-options";
 
 type Params = {
   params: Promise<{ id: string }>;
@@ -69,8 +72,41 @@ export async function PATCH(req: Request, { params }: Params) {
 
   const previous = await prisma.bookingRequest.findUnique({
     where: { id },
-    select: { status: true, email: true, fullName: true, serviceTitles: true },
+    select: {
+      status: true,
+      email: true,
+      fullName: true,
+      serviceTitles: true,
+      serviceIds: true,
+      notes: true,
+      acuityAppointmentId: true,
+      scheduledStart: true,
+    },
   });
+
+  let scheduledStart: Date | undefined;
+  let scheduledEnd: Date | undefined;
+  if (body.scheduledStart !== undefined) {
+    scheduledStart = new Date(String(body.scheduledStart));
+    if (Number.isNaN(scheduledStart.getTime())) {
+      return NextResponse.json({ error: "Invalid start time" }, { status: 400 });
+    }
+    if (body.scheduledEnd !== undefined) {
+      scheduledEnd = new Date(String(body.scheduledEnd));
+    } else {
+      const primary = getBookingOptionById(previous?.serviceIds?.[0] || "");
+      scheduledEnd = computeSlotEnd(scheduledStart, primary?.durationMinutes ?? 30);
+    }
+    if (previous) await syncAcuityReschedule(previous, scheduledStart);
+  }
+
+  if (
+    previous &&
+    body.status === "CANCELED" &&
+    previous.status !== "CANCELED"
+  ) {
+    await syncAcuityCancel(previous);
+  }
 
   const booking = await prisma.bookingRequest.update({
     where: { id },
@@ -80,6 +116,8 @@ export async function PATCH(req: Request, { params }: Params) {
       preferredLocation: body.preferredLocation !== undefined ? String(body.preferredLocation) : undefined,
       partnerId: body.partnerId !== undefined ? (body.partnerId as string | null) : undefined,
       partnerNotes: body.partnerNotes !== undefined ? String(body.partnerNotes) : undefined,
+      scheduledStart,
+      scheduledEnd,
     },
   });
 
@@ -113,6 +151,14 @@ export async function DELETE(_: Request, { params }: Params) {
   const guard = await requireAdminAccess();
   if (!guard.ok) return guard.response;
   const { id } = await params;
+
+  const existing = await prisma.bookingRequest.findUnique({
+    where: { id },
+    select: { acuityAppointmentId: true, notes: true, serviceIds: true, status: true },
+  });
+  if (existing && existing.status !== "CANCELED") {
+    await syncAcuityCancel(existing);
+  }
 
   await prisma.bookingRequest.delete({ where: { id } });
   await writeAuditLog({
