@@ -20,8 +20,23 @@ function apiKey() {
   );
 }
 
+function wtPartnerBase() {
+  return (process.env.WT_API_URL || process.env.WELLNESS_TECH_API_URL || "")
+    .trim()
+    .replace(/\/$/, "");
+}
+
+function wtPartnerSecret() {
+  return process.env.WT_PARTNER_ORDER_SECRET?.trim() || "";
+}
+
+/** Direct Eventide key, or WT partner proxy (production KIAN often has WT secret but not Eventide key). */
 export function vitaclinicConfigured() {
-  return Boolean(apiKey());
+  return Boolean(apiKey()) || Boolean(wtPartnerBase() && wtPartnerSecret());
+}
+
+function useWtProxy() {
+  return !apiKey() && Boolean(wtPartnerBase() && wtPartnerSecret());
 }
 
 /** KIAN storefront uses Eventide MoR when enabled (default on). */
@@ -107,6 +122,31 @@ export async function getEventideAcceptJsConfig() {
   if (!eventidePatientCheckoutEnabled()) {
     return { ok: false as const, error: "Eventide patient checkout is disabled." };
   }
+
+  if (useWtProxy()) {
+    const res = await fetch(`${wtPartnerBase()}/api/partner/eventide-checkout/pay`, {
+      headers: {
+        Authorization: `Bearer ${wtPartnerSecret()}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false as const,
+        error: String(data?.error || `WT payment-config failed (${res.status})`),
+      };
+    }
+    return {
+      ok: true as const,
+      apiLoginId: String(data.apiLoginId || ""),
+      publicClientKey: String(data.publicClientKey || ""),
+      acceptJsUrl: String(data.acceptJsUrl || "https://js.authorize.net/v1/Accept.js"),
+      env: "production" as const,
+    };
+  }
+
   const payConfig = await vrFetch<Record<string, unknown>>("/payment-methods/config");
   if (!payConfig.ok) return { ok: false as const, error: payConfig.error };
   const keys = extractAcceptJsKeys(payConfig.data);
@@ -134,6 +174,29 @@ export type VitaShopProduct = {
 };
 
 export async function getVitaClinicShopProducts() {
+  if (useWtProxy()) {
+    const res = await fetch(`${wtPartnerBase()}/api/partner/eventide-checkout/shop`, {
+      headers: {
+        Authorization: `Bearer ${wtPartnerSecret()}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: string;
+      products?: VitaShopProduct[];
+    } | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false as const,
+        error: data?.error || `WT shop failed (${res.status})`,
+        products: [] as VitaShopProduct[],
+      };
+    }
+    return { ok: true as const, products: data.products || [] };
+  }
+
   const shop = await vrFetch<{
     data?: { products?: VitaShopProduct[] };
     products?: VitaShopProduct[];
@@ -256,6 +319,37 @@ export async function createAndPayPatientCheckoutOrder(input: {
   opaqueData: { dataDescriptor: string; dataValue: string };
   shippingMethod?: "ground" | "overnight";
 }) {
+  if (useWtProxy()) {
+    const res = await fetch(`${wtPartnerBase()}/api/partner/eventide-checkout/pay`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${wtPartnerSecret()}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false as const,
+        error: String(data?.error || `WT Eventide pay failed (${res.status})`),
+        eventideOrderId: typeof data?.eventideOrderId === "string" ? data.eventideOrderId : undefined,
+        amountCents: typeof data?.amountCents === "number" ? data.amountCents : null,
+      };
+    }
+    return {
+      ok: true as const,
+      patientId: typeof data.patientId === "string" ? data.patientId : null,
+      eventideOrderId: String(data.eventideOrderId || ""),
+      transactionId: typeof data.transactionId === "string" ? data.transactionId : null,
+      paymentStatus: typeof data.paymentStatus === "string" ? data.paymentStatus : "paid",
+      dryRun: Boolean(data.dryRun),
+      amountCents: typeof data.amountCents === "number" ? data.amountCents : null,
+      intakeId: null,
+    };
+  }
+
   const state = String(input.shippingAddress.state || "")
     .toUpperCase()
     .slice(0, 2);
