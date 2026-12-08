@@ -28,6 +28,10 @@ function CheckoutForm() {
   const [city, setCity] = useState("");
   const [state, setState] = useState("");
   const [zipCode, setZipCode] = useState("");
+  const [dateOfBirth, setDateOfBirth] = useState("");
+  const [gender, setGender] = useState<"male" | "female" | "nonbinary" | "prefer_not_say">(
+    "prefer_not_say",
+  );
   const [resultMessage, setResultMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [pendingOrder, setPendingOrder] = useState<{
@@ -49,6 +53,10 @@ function CheckoutForm() {
     }
     if (!firstName.trim() || !lastName.trim()) {
       setResultMessage("First and last name are required for shipping.");
+      return null;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
+      setResultMessage("Date of birth is required for pharmacy checkout (YYYY-MM-DD).");
       return null;
     }
     const shipCheck = validateShippingAddress({
@@ -126,7 +134,9 @@ function CheckoutForm() {
       <SectionWrapper className="py-10">
         <div className="mx-auto max-w-6xl">
           <h1 className="text-3xl text-[#1f1a15]">Checkout</h1>
-          <p className="mt-2 text-sm text-[#6f6251]">Secure payment powered by Authorize.net</p>
+          <p className="mt-2 text-sm text-[#6f6251]">
+            Pharmacy checkout processed by Eventide · physician review + markup settled in their payouts
+          </p>
           {canceled ? (
             <p className="mt-3 rounded-sm border border-[#b78d4b40] bg-[#fff7eb] px-4 py-2 text-sm text-[#6f6251]">
               Payment was canceled. Your cart is still saved.
@@ -177,6 +187,34 @@ function CheckoutForm() {
                 required
                 disabled={Boolean(pendingOrder)}
               />
+              <label className="text-sm text-[#6f6251]">
+                Date of birth *
+                <input
+                  value={dateOfBirth}
+                  onChange={(e) => setDateOfBirth(e.target.value)}
+                  className="mt-1 w-full rounded-sm border border-[#b78d4b35] bg-[#fffaf4] p-3 text-[#1f1a15]"
+                  type="date"
+                  required
+                  disabled={Boolean(pendingOrder)}
+                />
+              </label>
+              <label className="text-sm text-[#6f6251]">
+                Gender *
+                <select
+                  value={gender}
+                  onChange={(e) =>
+                    setGender(e.target.value as "male" | "female" | "nonbinary" | "prefer_not_say")
+                  }
+                  className="mt-1 w-full rounded-sm border border-[#b78d4b35] bg-[#fffaf4] p-3 text-[#1f1a15]"
+                  required
+                  disabled={Boolean(pendingOrder)}
+                >
+                  <option value="prefer_not_say">Prefer not to say</option>
+                  <option value="female">Female</option>
+                  <option value="male">Male</option>
+                  <option value="nonbinary">Nonbinary</option>
+                </select>
+              </label>
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
@@ -224,7 +262,9 @@ function CheckoutForm() {
             ) : !pendingOrder ? (
               <>
                 <p className="mt-3 text-sm text-[#6f6251]">
-                  Confirm your details, then enter your card. Charges are processed securely with Authorize.net.
+                  Confirm your details, then enter your card. Pharmacy orders are charged by Eventide
+                  (merchant of record). Product cost, physician review, and clinic markup are settled in
+                  their system.
                 </p>
                 <button
                   type="button"
@@ -254,6 +294,8 @@ function CheckoutForm() {
                         opaqueData,
                         email,
                         cartId: pendingOrder.cartId,
+                        dateOfBirth,
+                        gender,
                         billTo: {
                           firstName: billTo.firstName || firstName,
                           lastName: billTo.lastName || lastName,
