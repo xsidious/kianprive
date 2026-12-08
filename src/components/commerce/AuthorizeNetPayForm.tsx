@@ -22,6 +22,9 @@ type AuthConfig = {
   env: string;
   configured: boolean;
   testMode: boolean;
+  acceptJsUrl?: string;
+  rail?: "eventide" | "authorize_net";
+  merchantLabel?: string;
   testCard: {
     number: string;
     expMonth: string;
@@ -40,7 +43,14 @@ type Props = {
   /** Charge via this handler with opaque Accept.js data */
   onCharge: (input: {
     opaqueData: { dataDescriptor: string; dataValue: string };
-    billTo: { zip?: string };
+    billTo: {
+      zip?: string;
+      firstName?: string;
+      lastName?: string;
+      address?: string;
+      city?: string;
+      state?: string;
+    };
     testCardNumber?: string;
   }) => Promise<{ testMode?: boolean; message?: string }>;
   onSuccess?: (result: { testMode?: boolean }) => void;
@@ -81,9 +91,10 @@ export function AuthorizeNetPayForm({
 
       const script = document.createElement("script");
       script.src =
-        data.env === "production"
+        data.acceptJsUrl ||
+        (data.env === "production"
           ? "https://js.authorize.net/v1/Accept.js"
-          : "https://jstest.authorize.net/v1/Accept.js";
+          : "https://jstest.authorize.net/v1/Accept.js");
       script.async = true;
       script.onload = () => setReady(true);
       document.body.appendChild(script);
@@ -194,7 +205,11 @@ export function AuthorizeNetPayForm({
           </button>
         </div>
       ) : (
-        <p className="text-xs text-[#6f6251]">Secure card payment via Authorize.net</p>
+        <p className="text-xs text-[#6f6251]">
+          {config?.rail === "eventide"
+            ? `Secure card payment processed by ${config.merchantLabel || "Eventide"} (pharmacy merchant of record).`
+            : "Secure card payment via Authorize.net"}
+        </p>
       )}
 
       <div className="grid gap-2 sm:grid-cols-2">
