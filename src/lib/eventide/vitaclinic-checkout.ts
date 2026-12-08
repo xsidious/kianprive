@@ -26,9 +26,9 @@ export function vitaclinicConfigured() {
 
 /** KIAN storefront uses Eventide MoR when enabled (default on). */
 export function eventidePatientCheckoutEnabled() {
-  const raw = (process.env.EVENTIDE_PATIENT_CHECKOUT_ENABLED || process.env.PATIENT_CHECKOUT_ENABLED || "true")
-    .trim()
-    .toLowerCase();
+  // Only EVENTIDE_PATIENT_CHECKOUT_ENABLED controls KIAN shop MoR.
+  // Do not inherit WT's PATIENT_CHECKOUT_ENABLED (may be false/unrelated).
+  const raw = (process.env.EVENTIDE_PATIENT_CHECKOUT_ENABLED || "true").trim().toLowerCase();
   if (raw === "false" || raw === "0" || raw === "off" || raw === "no") return false;
   return vitaclinicConfigured();
 }
