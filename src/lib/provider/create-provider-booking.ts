@@ -10,7 +10,8 @@ import { writeAuditLog } from "@/lib/partners";
 import { bookingIncludesLabWork } from "@/lib/bookings/lab-services";
 
 export type ProviderBookingInput = {
-  partnerId: string;
+  /** Optional — admin dashboard bookings can omit assignment. */
+  partnerId?: string | null;
   authorUserId: string;
   fullName: string;
   email: string;
@@ -22,8 +23,8 @@ export type ProviderBookingInput = {
   notes?: string;
   partnerNotes?: string;
   patientDateOfBirth?: string;
-  /** Defaults to provider_portal; ambassadors use ambassador_portal. */
-  source?: "provider_portal" | "ambassador_portal";
+  /** Defaults to provider_portal; ambassadors / admin use their portals. */
+  source?: "provider_portal" | "ambassador_portal" | "admin_portal";
   auditAction?: string;
 };
 
@@ -94,9 +95,11 @@ export async function createProviderBooking(input: ProviderBookingInput) {
         phone: input.phone,
         notes: [
           input.notes,
-          input.source === "ambassador_portal"
-            ? `Booked by ambassador via /ambassador`
-            : `Booked by provider via /provider`,
+          input.source === "admin_portal"
+            ? `Booked by admin via /admin/bookings`
+            : input.source === "ambassador_portal"
+              ? `Booked by ambassador via /ambassador`
+              : `Booked by provider via /provider`,
           `Services: ${input.serviceIds.join(", ")}`,
           `Location: ${input.preferredLocation}`,
         ]
@@ -150,10 +153,18 @@ export async function createProviderBooking(input: ProviderBookingInput) {
     select: { id: true },
   });
 
+  const source = input.source ?? "provider_portal";
+  const sourceNote =
+    source === "admin_portal"
+      ? "Booked by admin (admin portal)."
+      : source === "ambassador_portal"
+        ? "Booked by ambassador (ambassador portal)."
+        : "Booked by provider (provider portal).";
+
   const booking = await prisma.bookingRequest.create({
     data: {
       userId: existingUser?.id || null,
-      partnerId: input.partnerId,
+      partnerId: input.partnerId || null,
       fullName: input.fullName.trim(),
       email,
       phone: input.phone.trim(),
@@ -165,14 +176,12 @@ export async function createProviderBooking(input: ProviderBookingInput) {
       notes: [
         input.notes?.trim() || null,
         acuityAppointmentId ? `Acuity appointment #${acuityAppointmentId}` : null,
-        input.source === "ambassador_portal"
-          ? "Booked by ambassador (ambassador portal)."
-          : "Booked by provider (provider portal).",
+        sourceNote,
       ]
         .filter(Boolean)
         .join("\n\n") || null,
       partnerNotes: input.partnerNotes?.trim() || null,
-      source: input.source ?? "provider_portal",
+      source,
       acuityAppointmentId: acuityAppointmentId ?? undefined,
       patientDateOfBirth: input.patientDateOfBirth?.trim() || null,
       serviceIds: input.serviceIds,
@@ -184,17 +193,24 @@ export async function createProviderBooking(input: ProviderBookingInput) {
   });
 
   await createServiceCommissionForBooking(booking.id);
-  const { notifyPartnerNewBooking } = await import("@/lib/partner-notify");
-  await notifyPartnerNewBooking(booking.id);
+  if (booking.partnerId) {
+    const { notifyPartnerNewBooking } = await import("@/lib/partner-notify");
+    await notifyPartnerNewBooking(booking.id);
+  }
 
-  const source = input.source ?? "provider_portal";
   await writeAuditLog({
     userId: input.authorUserId,
-    action: input.auditAction ?? (source === "ambassador_portal" ? "ambassador.booking.create" : "provider.booking.create"),
+    action:
+      input.auditAction ??
+      (source === "admin_portal"
+        ? "admin.booking.create"
+        : source === "ambassador_portal"
+          ? "ambassador.booking.create"
+          : "provider.booking.create"),
     entityType: "BookingRequest",
     entityId: booking.id,
     metadata: {
-      partnerId: input.partnerId,
+      partnerId: input.partnerId || null,
       email,
       serviceIds: input.serviceIds,
       source,

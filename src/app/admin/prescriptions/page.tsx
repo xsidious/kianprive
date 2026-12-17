@@ -85,6 +85,7 @@ export default function AdminPrescriptionsPage() {
   const [status, setStatus] = useState("");
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [therapyIntakeId, setTherapyIntakeId] = useState<string | null>(null);
+  const [intakesLoaded, setIntakesLoaded] = useState(false);
   const [draft, setDraft] = useState({
     title: "",
     category: "GLP",
@@ -114,6 +115,7 @@ export default function AdminPrescriptionsPage() {
     setVendors(data.vendors);
     setShipping(data.shipping ?? null);
     setPricing(data.pricing ?? null);
+    setIntakesLoaded(true);
     const next: Record<string, string> = {};
     for (const item of data.catalog) next[item.id] = item.price > 0 ? String(item.price) : "";
     setPrices(next);
@@ -125,9 +127,20 @@ export default function AdminPrescriptionsPage() {
 
   useEffect(() => {
     const id = searchParams.get("intake");
+    const email = searchParams.get("email");
+    const hint = searchParams.get("hint");
     if (id) {
       setTab("patients");
       setTherapyIntakeId(id);
+    }
+    if (email) {
+      setTab("patients");
+      setPatientSearch(email);
+    }
+    if (hint === "no-intake" && email) {
+      setStatus(
+        `No clinical intake matched ${email}. Search below or open Clinical Intake to create/find the patient before assigning therapy.`,
+      );
     }
   }, [searchParams]);
 
@@ -321,7 +334,18 @@ export default function AdminPrescriptionsPage() {
             </article>
           ))}
           {!visibleIntakes.length ? (
-            <p className="text-sm text-[#6f6251]">No intake forms yet. New peptide / GLP intakes will appear here automatically.</p>
+            <div className={`${adminPanel} space-y-2 p-5 text-sm text-[#6f6251]`}>
+              <p>
+                {patientSearch
+                  ? `No intake matched “${patientSearch}”. Clear search to browse all, or open Clinical Intake to start one.`
+                  : "No intake forms yet. New peptide / GLP intakes will appear here automatically."}
+              </p>
+              {patientSearch ? (
+                <Link href={`/admin/intake?email=${encodeURIComponent(patientSearch)}`} className={adminBtnGhost}>
+                  Search clinical intake
+                </Link>
+              ) : null}
+            </div>
           ) : null}
         </section>
       ) : (
@@ -431,9 +455,15 @@ export default function AdminPrescriptionsPage() {
       )}
 
       <AdminModal
-        open={Boolean(therapyIntake)}
+        open={Boolean(therapyIntakeId)}
         title={therapyIntake?.fullName ?? "Therapy"}
-        eyebrow={therapyIntake?.hasTherapy ? "Therapy plans" : "Create prescription"}
+        eyebrow={
+          therapyIntake
+            ? therapyIntake.hasTherapy
+              ? "Therapy plans"
+              : "Create prescription"
+            : "Intake not found"
+        }
         xl
         onClose={() => setTherapyIntakeId(null)}
       >
@@ -446,6 +476,23 @@ export default function AdminPrescriptionsPage() {
               void load();
             }}
           />
+        ) : therapyIntakeId && intakesLoaded ? (
+          <div className="space-y-3 text-sm text-[#6f6251]">
+            <p>
+              Intake <span className="text-[#8f6f3e]">{therapyIntakeId}</span> is not in the prescriptions list
+              (it may be missing, filtered out, or not a therapeutics intake).
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Link href={`/admin/intake?open=${therapyIntakeId}`} className={adminBtnPrimary}>
+                Open in clinical intake
+              </Link>
+              <button type="button" className={adminBtnGhost} onClick={() => setTherapyIntakeId(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        ) : therapyIntakeId ? (
+          <p className="text-sm text-[#6f6251]">Loading intake…</p>
         ) : null}
       </AdminModal>
 

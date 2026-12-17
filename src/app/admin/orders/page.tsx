@@ -448,9 +448,10 @@ export default function AdminOrdersPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className={adminEyebrow}>Commerce</p>
-          <h1 className={adminTitle}>Orders</h1>
+          <h1 className={adminTitle}>Orders · fulfill & track</h1>
           <p className={adminMuted}>
-            Therapy pay → Orders → ship (Wellness Tech → VitaRelay). Use workflow tabs below.
+            Fulfill paid orders and sync pharmacy distribution (Wellness Tech → VitaRelay). Create new pay links or
+            pharmacy orders from Invoices — not here.
           </p>
         </div>
         <button

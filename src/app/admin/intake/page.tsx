@@ -13,6 +13,7 @@ import {
   adminBtnPrimary,
   adminBtnSoft,
   adminEyebrow,
+  adminInput,
   adminMuted,
   adminPanel,
   adminSelect,
@@ -120,6 +121,7 @@ export default function AdminIntakePage() {
   const [filter, setFilter] = useState<"ALL" | IntakeQueue>("ALL");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("ALL");
   const [modalId, setModalId] = useState<string | null>(null);
+  const [emailQuery, setEmailQuery] = useState("");
 
   async function loadSubmissions() {
     setLoading(true);
@@ -140,7 +142,9 @@ export default function AdminIntakePage() {
 
   useEffect(() => {
     const open = searchParams.get("open");
+    const email = searchParams.get("email");
     if (open) setModalId(open);
+    if (email) setEmailQuery(email.trim());
   }, [searchParams]);
 
   async function updateStatus(id: string, status: string) {
@@ -170,9 +174,13 @@ export default function AdminIntakePage() {
   }
 
   const filteredSubmissions = useMemo(() => {
-    if (sourceFilter === "ALL") return submissions;
-    return submissions.filter((item) => sourceKey(item) === sourceFilter);
-  }, [submissions, sourceFilter]);
+    const q = emailQuery.trim().toLowerCase();
+    return submissions.filter((item) => {
+      if (sourceFilter !== "ALL" && sourceKey(item) !== sourceFilter) return false;
+      if (!q) return true;
+      return `${item.email} ${item.fullName}`.toLowerCase().includes(q);
+    });
+  }, [submissions, sourceFilter, emailQuery]);
 
   const grouped = useMemo(() => {
     const buckets: Record<IntakeQueue, IntakeSubmission[]> = {
@@ -233,6 +241,26 @@ export default function AdminIntakePage() {
       {message ? <p className="text-sm text-[#1b6568]">{message}</p> : null}
 
       <ClinicalIntakeShare title="Send a customer to clinical intake" />
+
+      <div className="flex flex-wrap items-center gap-3">
+        <input
+          className={`${adminInput} max-w-md`}
+          placeholder="Filter by email or name…"
+          value={emailQuery}
+          onChange={(e) => setEmailQuery(e.target.value)}
+        />
+        {emailQuery ? (
+          <button type="button" className={adminBtnGhost} onClick={() => setEmailQuery("")}>
+            Clear filter
+          </button>
+        ) : null}
+      </div>
+      {emailQuery && !loading && !filteredSubmissions.length ? (
+        <p className={`${adminPanel} p-4 text-sm text-[#6f6251]`}>
+          No intake matched “{emailQuery}”. The patient may need a new clinical intake before therapy or pharmacy
+          invoicing can be linked.
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap gap-2">
         {(

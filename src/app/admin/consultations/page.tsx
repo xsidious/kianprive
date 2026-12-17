@@ -1,6 +1,13 @@
 "use client";
 
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import {
+  intakeOpenHref,
+  invoicePatientHref,
+  therapyIntakeHref,
+} from "@/lib/admin/patient-deep-links";
 import {
   adminBtnGhost,
   adminBtnPrimary,
@@ -30,6 +37,8 @@ type Consultation = {
   notes: string | null;
   partnerId: string | null;
   createdAt: string;
+  matchedIntakeId?: string | null;
+  matchedUserId?: string | null;
   partner: {
     id: string;
     displayName: string;
@@ -44,6 +53,7 @@ function money(value: number | string | null | undefined) {
 }
 
 export default function AdminConsultationsPage() {
+  const searchParams = useSearchParams();
   const [bookings, setBookings] = useState<Consultation[]>([]);
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [stats, setStats] = useState({
@@ -58,14 +68,27 @@ export default function AdminConsultationsPage() {
   const [providerId, setProviderId] = useState("");
   const [status, setStatus] = useState("");
   const [kind, setKind] = useState("all");
+  const [focusId, setFocusId] = useState("");
   const [message, setMessage] = useState("");
   const [assigningId, setAssigningId] = useState<string | null>(null);
+  const [hydratedFromUrl, setHydratedFromUrl] = useState(false);
+
+  useEffect(() => {
+    const nextKind = searchParams.get("kind");
+    const nextId = searchParams.get("id") ?? "";
+    if (nextKind === "telemedicine" || nextKind === "consultation" || nextKind === "all") {
+      setKind(nextKind);
+    }
+    setFocusId(nextId);
+    setHydratedFromUrl(true);
+  }, [searchParams]);
 
   async function load() {
     const qs = new URLSearchParams();
     if (providerId) qs.set("providerId", providerId);
     if (status) qs.set("status", status);
-    if (kind) qs.set("kind", kind);
+    if (focusId) qs.set("id", focusId);
+    else if (kind) qs.set("kind", kind);
     const res = await fetch(`/api/admin/consultations?${qs.toString()}`);
     if (!res.ok) {
       setMessage("Could not load consultations.");
@@ -82,8 +105,10 @@ export default function AdminConsultationsPage() {
   }
 
   useEffect(() => {
+    if (!hydratedFromUrl) return;
     void load();
-  }, [providerId, status, kind]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on filter changes only
+  }, [providerId, status, kind, focusId, hydratedFromUrl]);
 
   async function assignProvider(bookingId: string, nextProviderId: string) {
     setMessage("");
@@ -115,23 +140,50 @@ export default function AdminConsultationsPage() {
   }
 
   const title = useMemo(() => {
+    if (focusId) return "Consultation detail";
     if (kind === "telemedicine") return "Telemedicine";
     if (kind === "consultation") return "Consultations";
     return "Consultations & telemedicine";
-  }, [kind]);
+  }, [kind, focusId]);
+
+  const match = (booking: Consultation) => ({
+    matchedIntakeId: booking.matchedIntakeId ?? null,
+    matchedUserId: booking.matchedUserId ?? null,
+  });
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className={adminEyebrow}>Clinical operations</p>
-        <h1 className={adminTitle}>{title}</h1>
-        <p className={adminMuted}>
-          All practitioner consultations and telemedicine visits. Assign practitioners, complete visits, and track who
-          is owed visit pay. Prescription pathways are excluded from practitioner commission.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className={adminEyebrow}>Clinical operations</p>
+          <h1 className={adminTitle}>{title}</h1>
+          <p className={adminMuted}>
+            All practitioner consultations and telemedicine visits. Assign practitioners, complete visits, and track who
+            is owed visit pay. Prescription pathways are excluded from practitioner commission.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/admin/bookings?book=1&service=telemedicine" className={adminBtnPrimary}>
+            Book telemedicine
+          </Link>
+          <Link href="/admin/bookings?book=1&service=physician-visit" className={adminBtnGhost}>
+            Physician visit
+          </Link>
+          <Link href="/admin/bookings?book=1&service=nutrition" className={adminBtnGhost}>
+            Nutrition
+          </Link>
+        </div>
       </div>
 
       {message ? <p className="text-sm text-[#1b6568]">{message}</p> : null}
+      {focusId ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-sm border border-[#d7b67666] bg-[#fffaf4] px-4 py-3 text-sm text-[#4f4335]">
+          Showing consultation <span className="font-medium text-[#8f6f3e]">{focusId}</span>
+          <button type="button" className={adminBtnGhost} onClick={() => setFocusId("")}>
+            Clear focus
+          </button>
+        </div>
+      ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className={adminStat}>
@@ -153,7 +205,14 @@ export default function AdminConsultationsPage() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <select className={adminSelect} value={kind} onChange={(e) => setKind(e.target.value)}>
+        <select
+          className={adminSelect}
+          value={kind}
+          onChange={(e) => {
+            setFocusId("");
+            setKind(e.target.value);
+          }}
+        >
           <option value="all">All consults + provider visits</option>
           <option value="telemedicine">Telemedicine only</option>
           <option value="consultation">Consultations only</option>
@@ -179,8 +238,13 @@ export default function AdminConsultationsPage() {
         {bookings.map((booking) => {
           const gross =
             Number(booking.memberTotal ?? 0) > 0 ? Number(booking.memberTotal) : Number(booking.guestTotal ?? 0);
+          const patient = match(booking);
           return (
-            <article key={booking.id} className={`${adminPanel} p-5`}>
+            <article
+              key={booking.id}
+              id={`consult-${booking.id}`}
+              className={`${adminPanel} p-5 ${focusId === booking.id ? "ring-1 ring-[#8a682e66]" : ""}`}
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -211,6 +275,11 @@ export default function AdminConsultationsPage() {
                       ? `${booking.partner.displayName} (${booking.partner.partnerCode})`
                       : "Unassigned"}
                   </p>
+                  {!patient.matchedIntakeId ? (
+                    <p className="mt-2 text-xs text-[#6f6251]">
+                      No intake matched — Therapy opens prescriptions search for this email.
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className={adminBtnGhost} onClick={() => setAssigningId(booking.id)}>
@@ -232,6 +301,15 @@ export default function AdminConsultationsPage() {
                   >
                     Confirm
                   </button>
+                  <Link href={invoicePatientHref(patient, booking.email)} className={adminBtnGhost}>
+                    Invoice
+                  </Link>
+                  <Link href={therapyIntakeHref(patient, booking.email)} className={adminBtnGhost}>
+                    Therapy / Rx
+                  </Link>
+                  <Link href={intakeOpenHref(patient, booking.email)} className={adminBtnGhost}>
+                    Intake
+                  </Link>
                   <button
                     type="button"
                     className="rounded-sm border border-[#d07b7b80] px-4 py-2 text-sm text-[#7c2c2c] hover:bg-[#fdeeee]"

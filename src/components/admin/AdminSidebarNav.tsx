@@ -7,7 +7,7 @@ const adminGroups = [
     label: "Workspace",
     links: [
       { href: "/admin", label: "Overview", exact: true },
-      { href: "/admin/orders", label: "Orders" },
+      { href: "/admin/orders", label: "Orders · fulfill" },
       { href: "/admin/intake", label: "Clinical Intake" },
       { href: "/admin/prescriptions", label: "Prescriptions" },
       { href: "/admin/bookings", label: "Bookings" },
@@ -21,6 +21,8 @@ const adminGroups = [
       { href: "/admin/partners", label: "Partners" },
       { href: "/admin/providers", label: "Practitioners" },
       { href: "/admin/ambassadors", label: "Ambassadors" },
+      { href: "/admin/partners/commissions", label: "Commissions" },
+      { href: "/admin/partners/payouts", label: "Payouts" },
     ],
   },
   {
@@ -28,7 +30,7 @@ const adminGroups = [
     links: [
       { href: "/admin/products", label: "Products" },
       { href: "/admin/shipping", label: "Shipping" },
-      { href: "/admin/invoices", label: "Invoices / pharmacy" },
+      { href: "/admin/invoices", label: "Create invoice / order" },
       { href: "/admin/subscriptions", label: "Therapy billing" },
       { href: "/admin/vendors", label: "Vendors" },
       { href: "/admin/commerce", label: "Commerce Hub" },

@@ -8,7 +8,8 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: kianprive
     ports:
-      - "5432:5432"
+      # Host 5432 is often taken locally; app still reaches db:5432 on the Docker network.
+      - "5433:5432"
     volumes:
       - kianprive-db-data:/var/lib/postgresql/data
 
@@ -23,8 +24,11 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/kianprive?schema=public
       NEXTAUTH_URL: http://localhost:3005
+      AUTH_URL: http://localhost:3005
       NEXTAUTH_SECRET: dev-secret-change-this
+      AUTH_SECRET: dev-secret-change-this
       NEXT_PUBLIC_APP_URL: http://localhost:3005
+      NEXT_DEV: "1"
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       STRIPE_PRICE_BASIC: ${STRIPE_PRICE_BASIC:-price_basic_placeholder}

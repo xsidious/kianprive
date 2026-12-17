@@ -146,9 +146,19 @@ export default function AdminInvoicesPage() {
 
   useEffect(() => {
     const patientId = searchParams.get("patient");
+    const emailParam = searchParams.get("email");
+    if (emailParam) setPatientSearch(emailParam);
     if (!patientId || !patients.length) return;
     const patient = patients.find((p) => p.id === patientId);
-    if (patient) applyPatient(patient);
+    if (patient) {
+      applyPatient(patient);
+      return;
+    }
+    if (patientId.startsWith("user:")) {
+      setStatus(`Member ${patientId} was not found in the patient list — search by email or enter details manually.`);
+      return;
+    }
+    setStatus(`Intake ${patientId} was not found — search by email or enter a new client below.`);
   }, [searchParams, patients]);
 
   function applyPatient(patient: Patient) {
@@ -306,10 +316,10 @@ export default function AdminInvoicesPage() {
     <div className="space-y-6">
       <div>
         <p className={adminEyebrow}>Billing</p>
-        <h1 className={adminTitle}>Patient invoices</h1>
+        <h1 className={adminTitle}>Create invoice / order</h1>
         <p className={adminMuted}>
-          Pick an existing intake or member, or enter a new client — no full intake required. Email a pay link, or place
-          the order now and send it straight to Eventide / PrescribeUSA through Wellness Tech.
+          Create a pay link or fulfill-now pharmacy order here. Use Orders for fulfillment and distribution tracking
+          after payment. Pick an existing intake or member, or enter a new client — no full intake required.
         </p>
       </div>
 

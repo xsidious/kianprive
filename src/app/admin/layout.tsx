@@ -35,14 +35,14 @@ export default async function AdminLayout({
           <div className="flex gap-1.5 overflow-x-auto pb-2 lg:hidden">
             {[
               { href: "/admin", label: "Home" },
-              { href: "/admin/orders", label: "Orders" },
+              { href: "/admin/orders", label: "Fulfill" },
+              { href: "/admin/invoices", label: "Invoice" },
               { href: "/admin/intake", label: "Intake" },
+              { href: "/admin/bookings", label: "Book" },
+              { href: "/admin/consultations", label: "Consults" },
               { href: "/admin/products", label: "Products" },
               { href: "/admin/providers", label: "Practitioners" },
-              { href: "/admin/ambassadors", label: "Ambassadors" },
-              { href: "/admin/consultations", label: "Consults" },
-              { href: "/admin/seo", label: "SEO" },
-              { href: "/admin/analytics", label: "Analytics" },
+              { href: "/admin/operations", label: "Ops" },
             ].map((link) => (
               <Link
                 key={link.href}

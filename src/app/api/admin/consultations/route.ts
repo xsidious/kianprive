@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminAccess } from "@/lib/admin-guard";
+import { attachPatientMatches, matchPatientsByEmails } from "@/lib/admin/match-patient-by-email";
 import { CONSULTATION_SERVICE_SLUGS, bookingHasConsultation, bookingHasTelemedicine } from "@/lib/consultations";
 import { prisma } from "@/lib/prisma";
 
@@ -12,9 +13,11 @@ export async function GET(req: Request) {
   const providerId = searchParams.get("providerId") ?? undefined;
   const status = searchParams.get("status") ?? undefined;
   const kind = searchParams.get("kind") ?? "all"; // all | telemedicine | consultation
+  const bookingId = searchParams.get("id") ?? undefined;
 
   const bookings = await prisma.bookingRequest.findMany({
     where: {
+      ...(bookingId ? { id: bookingId } : {}),
       ...(providerId ? { partnerId: providerId } : {}),
       ...(status ? { status: status as "PENDING" | "CONFIRMED" | "COMPLETED" | "CANCELED" } : {}),
       OR: [
@@ -39,10 +42,14 @@ export async function GET(req: Request) {
   });
 
   const filtered = bookings.filter((b) => {
+    if (bookingId) return b.id === bookingId;
     if (kind === "telemedicine") return bookingHasTelemedicine(b.serviceIds);
     if (kind === "consultation") return bookingHasConsultation(b.serviceIds);
     return true;
   });
+
+  const matches = await matchPatientsByEmails(filtered.map((b) => b.email));
+  const withPatients = attachPatientMatches(filtered, matches);
 
   const providers = await prisma.partnerProfile.findMany({
     where: { type: "PROVIDER" },
@@ -55,16 +62,16 @@ export async function GET(req: Request) {
   monthStart.setHours(0, 0, 0, 0);
 
   const stats = {
-    total: filtered.length,
-    pending: filtered.filter((b) => b.status === "PENDING").length,
-    confirmed: filtered.filter((b) => b.status === "CONFIRMED").length,
-    completed: filtered.filter((b) => b.status === "COMPLETED").length,
-    telemedicine: filtered.filter((b) => bookingHasTelemedicine(b.serviceIds)).length,
-    unassigned: filtered.filter((b) => !b.partnerId).length,
-    completedMtd: filtered.filter(
+    total: withPatients.length,
+    pending: withPatients.filter((b) => b.status === "PENDING").length,
+    confirmed: withPatients.filter((b) => b.status === "CONFIRMED").length,
+    completed: withPatients.filter((b) => b.status === "COMPLETED").length,
+    telemedicine: withPatients.filter((b) => bookingHasTelemedicine(b.serviceIds)).length,
+    unassigned: withPatients.filter((b) => !b.partnerId).length,
+    completedMtd: withPatients.filter(
       (b) => b.status === "COMPLETED" && b.updatedAt >= monthStart,
     ).length,
   };
 
-  return NextResponse.json({ bookings: filtered, providers, stats });
+  return NextResponse.json({ bookings: withPatients, providers, stats });
 }
